@@ -19,7 +19,7 @@ namespace PZ3D {
    Put(Path.Combine(game,"version.txt"),"42.23.0");
    var e=new Engine(game,user,data,true);string model=Path.Combine(e.Workshop,"3810302175","mods","model pack"),view=Path.Combine(e.Workshop,"3809306528","mods","Viewpoint");
    Put(Path.Combine(model,"common/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=old\nversionMin=42.20\n");
-   Put(Path.Combine(model,"42.20.4/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=1.0\nversionMin=42.22.2\n");
+   Put(Path.Combine(model,"42.20.4/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=1.0\nversionMin=42.22.2\nrequire=ExampleDependency\n");
    Put(Path.Combine(model,"42.24/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=next\nversionMin=42.24\n");
    Put(Path.Combine(view,"common/mod.info"),"id=Viewpoint\nversionMin=42.22\nversionMax=42.22\n");Directory.CreateDirectory(Path.Combine(view,"42"));
    Put(Path.Combine(e.Workshop,"3815931973","mods","shelves","42","mod.info"),"id=ProjectViewpointShelves\n");
@@ -28,6 +28,8 @@ namespace PZ3D {
     foreach(string owner in new[]{"launcher","steam"}){
      var status=Status(c,owner);var m=Evidence(status,"models");
      if(owner=="launcher"){var modelCard=((IEnumerable)status["components"]).Cast<Dictionary<string,object>>().Single(row=>(string)row["id"]=="models");Check((bool)modelCard["downloaded"],"version.txt fallback uses the same active directory for source availability and its stated game range");}
+     var required=((IEnumerable)m["requires"]).Cast<string>().ToArray();
+     Check(required.Contains("Viewpoint")&&required.Contains("ExampleDependency"),owner+" reports both the known Viewpoint prerequisite and the selected file's additional dependency");
      Check((string)m["value"]=="1.0"&&(string)m["field"]=="modversion"&&(string)m["minimum"]=="42.22.2"&&(string)m["range"]=="within",owner+" resolves the active version folder without a directory-name or release-number guess");
      Check((string)Evidence(status,"viewpoint")["range"]=="outside",owner+" exposes an exceeded author range from common even when downloaded");
      Check((string)Evidence(status,"shelves")["range"]=="undeclared",owner+" genuine absence of bounds is distinct from missing files");
@@ -46,10 +48,11 @@ namespace PZ3D {
    Put(Path.Combine(e.Data,"workshop-paths.json"),new JavaScriptSerializer().Serialize(new Dictionary<string,string>{{"3810302175",mapped}}));
    Put(Path.Combine(root,"other-library/steamapps/workshop/appworkshop_108600.acf"),"\"AppWorkshop\" { \"WorkshopItemsInstalled\" { \"3810302175\" { \"manifest\" \"3\" } } }");
    Check(ComponentEvidence.Manifest(e,3810302175UL)=="3","mapped Steam workshop downloads use the owning library's installed manifest");
-   string copied=Path.Combine(root,"snapshot","pack","mods","Model");Put(Path.Combine(copied,"42/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=pinned\nversionMax=42.20\n");
+   string copied=Path.Combine(root,"snapshot","pack","mods","Model");Put(Path.Combine(copied,"42/mod.info"),"id=PZVoxelStudioViewpoint\nmodversion=pinned\nversionMax=42.20\nrequire=FrozenOnly\n");
    e.FrozenEnvironment=new SaveEnvironmentRecord{RootPath=Path.Combine(root,"snapshot"),ModRoots=new[]{new SaveEnvironmentModRoot{CopiedRoot=copied,ModIds=new[]{"PZVoxelStudioViewpoint"}}}};
    var frozen=ComponentEvidence.ReadFileVersion(e,3810302175UL,"PZVoxelStudioViewpoint",new GameVersionInfo{value="42.23.0-RC2",number=new Version(42,23,0),state="known"},model,CancellationToken.None);
    Check(frozen.value=="pinned"&&frozen.range=="outside","snapshot reads the copied mod.info even when its live origin has changed");
+   Check(frozen.requires.Contains("FrozenOnly")&&!frozen.requires.Contains("ExampleDependency"),"snapshot reports prerequisites from its frozen copy");
   }
   static void Main(string[] args){try{
    string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);

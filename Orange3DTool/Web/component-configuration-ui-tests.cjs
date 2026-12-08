@@ -114,10 +114,20 @@ test('author game range, local file version and Workshop release notes stay dist
   const state=orange.state;state.status.gameVersion={state:'known',value:'42.23.0'};
   const values={viewpoint:['0.1.7','42.22','42.22','outside'],models:['1.0','42.22.2','','within'],chinese:['1.23','42.24','','outside'],buddy:['2.3.4','','','undeclared']};
   for(const card of state.status.components){const [value,minimum,maximum,range]=values[card.id]||['','','','unavailable'];card.fileVersion={value,minimum,maximum,range,field:card.id==='buddy'?'JAR':'modversion'};}
+  const file=id=>state.status.components.find(c=>c.id===id).fileVersion;
+  file('models').requires=['Viewpoint','ZombieBuddy'];
+  file('weather').requires=['Viewpoint'];
+  file('chinese').requires=['ZombieBuddy'];
+  file('viewpoint').requires=['ZombieBuddy'];
   orange.render();
  });
  const card=id=>page.locator(`[data-card="${id}"]`);
  assert.match(await card('viewpoint').innerText(),/游戏 42\.23\.0[^\n]*超出作者范围[^\n]*42\.22/);
+ for(const id of ['models','weather']){
+  assert.match(await card(id).innerText(),/前置 Viewpoint[^\n]*42\.22\.x/,'before opening details, name the prerequisite whose range excludes this game');
+  assert.equal(await card(id).getByRole('button',{name:/启用/}).isEnabled(),true);
+ }
+ assert.equal(await card('chinese').locator('[data-prerequisite-warning]').count(),0,'an unrelated Viewpoint release must not label a Buddy-only translation');
  assert.match(await card('buddy').innerText(),/作者未声明范围/);
  assert.match(await card('models').innerText(),/本地模组 1\.0/);
  assert.equal(await card('models').locator('[data-component-range] span').innerText(),'达到最低要求 42.22.2，作者未注明上限');
@@ -128,6 +138,19 @@ test('author game range, local file version and Workshop release notes stay dist
  await card('models').getByRole('button',{name:/作者更新说明/}).click();
  assert.ok(await page.evaluate(()=>sent.some(m=>m.action==='openExternal'&&m.payload.url==='https://steamcommunity.com/sharedfiles/filedetails/changelog/3810302175')));
  assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base']);
+ await page.evaluate(()=>{
+  const files=Object.fromEntries(orange.state.status.components.map(c=>[c.id,c.fileVersion]));
+  files.weather.requires=['PZVoxelStudioViewpoint','Viewpoint'];
+  files.viewpoint.requires=['ViewpointTrueWeathers'];
+  orange.render();
+ });
+ assert.equal(await card('weather').locator('[data-prerequisite-warning]').count(),1,'show a shared indirect prerequisite only once, including a cycle');
+ await page.evaluate(()=>{
+  orange.state.status.gameVersion.value='42.22.2';
+  orange.state.status.components.find(c=>c.id==='viewpoint').fileVersion.range='within';
+  orange.render();
+ });
+ assert.equal(await card('weather').locator('[data-prerequisite-warning]').count(),0,'clear the old warning when the selected game meets the declared range');
 });
 
 test('quick page offers two base support cards and exactly five common 3D projects on one page',async page=>{

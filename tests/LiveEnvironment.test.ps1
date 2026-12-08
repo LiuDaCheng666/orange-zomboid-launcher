@@ -6,7 +6,10 @@ $classes=Join-Path $output 'classes'
 New-Item -ItemType Directory -Path $classes -Force|Out-Null
 $agent=Join-Path $output 'OrangeLive.jar'
 if(Test-Path (Join-Path $repo 'Build-LiveComponent.ps1')){& (Join-Path $repo 'Build-LiveComponent.ps1') -OutputPath $agent}
-& javac -encoding UTF-8 --release 8 -Xlint:-options -d $classes (Join-Path $PSScriptRoot 'java/live/LiveManifestTest.java')
+$tests=@('LiveManifestTest.java','VersionedIdentityTest.java') | ForEach-Object {Join-Path $PSScriptRoot ('java/live/'+$_)}
+& javac -encoding UTF-8 --release 8 -Xlint:-options -cp $agent -d $classes $tests
 if($LASTEXITCODE -ne 0){throw 'Live test compilation failed'}
 & java -cp ($classes+';'+$agent) ozl.environment.LiveManifestTest (Join-Path $output 'fixture') $GameDirectory
 if($LASTEXITCODE -ne 0){throw 'Live manifest assertions failed'}
+& java -cp ($classes+';'+$agent) ozl.environment.VersionedIdentityTest (Join-Path $output 'versioned-fixture')
+if($LASTEXITCODE -ne 0){throw 'Version-specific live identity assertions failed'}

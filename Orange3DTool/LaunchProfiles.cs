@@ -95,7 +95,8 @@ namespace PZ3D {
   static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=MaxJournalBytes};
   static string SessionKey(string game,string user){return DlssInstaller.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(game).ToUpperInvariant()+"|"+Path.GetFullPath(user).ToUpperInvariant()));}
   public static string Key(Engine e){return SessionKey(e.Game,e.User);}
-  internal static string Journal(Engine e){return Path.Combine(e.Data,"launch-sessions",Key(e)+".json");}
+  internal static string Journal(Engine e){return Journal(e.Data,e.Game,e.User);}
+  internal static string Journal(string data,string game,string user){return Path.Combine(data,"launch-sessions",SessionKey(game,user)+".json");}
   static string MutexName(Engine e){return "Local\\OrangeLaunch-"+DlssInstaller.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(e.User).ToUpperInvariant()));}
   public static string Recover(Engine e,bool force=false,string expectedNonce=null){using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{try{acquired=mutex.WaitOne(5000);}catch(AbandonedMutexException){acquired=true;}if(!acquired)return "另一个启动任务正在准备，请稍后恢复。";if(PlayProfileTransaction.Pending(e))return PlayProfileTransaction.PendingMessage;if(!Pending(e))return "";if(expectedNonce!=null&&Load(e).Nonce!=expectedNonce)return "旧会话已结束；未改动新会话。";return RecoverUnlocked(e,force);}finally{if(acquired)mutex.ReleaseMutex();}}}
   public static bool Pending(Engine e){return File.Exists(Journal(e));}

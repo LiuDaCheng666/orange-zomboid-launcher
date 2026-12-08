@@ -8,11 +8,20 @@ namespace PZ3D {static class AddonTests {
   foreach(var pair in new[]{new[]{"3809306528","Viewpoint"},new[]{"3814398576","ViewpointSurface"}}){string folder=Path.Combine(e.Workshop,pair[0],"mods",pair[1],"42");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"mod.info"),"id="+pair[1]+"\n");}
   LaunchProfiles.Stage(e,new ProfileLaunchRequest{Kind="save",Mode="Sandbox",Save="Fixture"});int downloads=0;
   using(var c=new ModernController(e.Game,e.User,e.Data,true,(engine,ids,progress,cancel,update)=>{downloads++;Check(update&&ids.SequenceEqual(new[]{3814398576UL}),"only the chosen addon reaches the synthetic update boundary");return ids.ToDictionary(id=>id,id=>Path.Combine(e.Workshop,id.ToString()));})){
-   Func<string,string,bool,string> action=(component,operation,confirmed)=>{var payload=new Dictionary<string,object>{{"component",component},{"operation",operation}};if(confirmed)payload["confirmed"]=true;var json=new JavaScriptSerializer();return Convert.ToString(json.Deserialize<Dictionary<string,object>>(json.Serialize(c.Execute("componentsAction",payload)))["message"]);};
-   string result=action("surface","install",false);Check(!result.Contains("[失败]")&&ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon install: "+result);
-   result=action("surface","update",false);Check(!result.Contains("[失败]")&&downloads==1&&ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon update: "+result);
-   result=action("surface","uninstall",false);Check(!result.Contains("[失败]")&&!ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon uninstall: "+result);
-   action("surface","install",false);result=action("all","uninstall",true);Check(!result.Contains("[失败]")&&!ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&!e.Enabled&&LaunchProfiles.Pending(e),"active session permits native restore-all including addons: "+result);
+   var json=new JavaScriptSerializer();
+   Func<string,string,bool,string> action=(component,operation,confirmed)=>{
+    var payload=new Dictionary<string,object>{{"component",component},{"operation",operation},{"confirmed",confirmed}};
+    var request=new Dictionary<string,object>{{"id","steam"},{"action","componentsAction"},{"payload",payload}};
+    var reply=json.Deserialize<Dictionary<string,object>>(json.Serialize(c.Execute("configurationRequest",request)));
+    return Convert.ToString(((Dictionary<string,object>)reply["data"])["message"]);
+   };
+   byte[] original=File.ReadAllBytes(e.Mods);bool refused=false;
+   try{action("all","uninstall",false);}catch(Exception ex){refused=ex.Message.Contains("确认");}
+   Check(refused&&File.ReadAllBytes(e.Mods).SequenceEqual(original)&&LaunchProfiles.Pending(e),"unconfirmed restoration leaves the active Steam list and session intact");
+   string result=action("surface","install",true);Check(!result.Contains("[失败]")&&ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon install: "+result);
+   result=action("surface","update",true);Check(!result.Contains("[失败]")&&downloads==1&&ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon update: "+result);
+   result=action("surface","uninstall",true);Check(!result.Contains("[失败]")&&!ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&LaunchProfiles.Pending(e),"active session permits native addon uninstall: "+result);
+   action("surface","install",true);result=action("all","uninstall",true);Check(!result.Contains("[失败]")&&!ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&!e.Enabled&&LaunchProfiles.Pending(e),"active session permits native restore-all including addons: "+result);
   }
   LaunchProfiles.Recover(e,true);Check(!LaunchProfiles.Pending(e)&&!e.Enabled&&!ViewpointAddons.Enabled(e,ViewpointAddons.Get("surface"))&&File.ReadAllText(e.Mods).Contains("mod = Other,")&&File.ReadAllText(e.Mods).Contains("map = Keep,"),"session cleanup preserves deliberate optional-component restoration");Console.WriteLine("PASS active-session native optional addon install/update/uninstall/restore-all");
  }

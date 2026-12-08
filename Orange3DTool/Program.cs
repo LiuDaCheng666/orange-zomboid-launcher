@@ -77,7 +77,7 @@ namespace PZ3D {
    if(selection.Snapshot!=null&&(!VersionLibrary.Same(Game,selection.Snapshot.GamePath)||!VersionLibrary.Same(User,selection.Snapshot.UserPath)))throw new IOException("快照配置与游戏目录不一致。");
    LaunchConfiguration=selection;FrozenEnvironment=selection.Snapshot;
   }
-  internal LauncherComponents OwnedComponents(){if(!OwnedLaunch)throw new InvalidOperationException("未选择启动器配置。");return new LauncherComponents(OwnedConfiguration,GameVersionProbe.Read(Game)??new Version(42,0),Progress);}
+  internal LauncherComponents OwnedComponents(){if(!OwnedLaunch)throw new InvalidOperationException("未选择启动器配置。");return new LauncherComponents(OwnedConfiguration,SaveProfiles.Current(this),Progress);}
 
   internal SaveEnvironmentRecord FrozenEnvironment;
   internal Version ModCatalogVersion;

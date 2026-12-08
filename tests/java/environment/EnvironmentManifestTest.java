@@ -22,6 +22,26 @@ public final class EnvironmentManifestTest {
   String text="version=OZLENV1\nid=1234567890abcdef1234567890abcdef\ngame="+b64(game)+"\nuser="+b64(user)+"\nhome="+b64(home)+"\nmods="+b64(mods)+"\nroots="+b64(b)+","+b64(a)+"\nbridge="+b64(user.resolve("mods/OrangeLauncherSession"))+"\n";
   Object accepted=load(file,text,game,home);check(accepted!=null,"fresh ASCII hash-pinned manifest accepted independently of presentation state");
   @SuppressWarnings("unchecked") List<Path> roots=(List<Path>)type.getField("roots").get(accepted);check(roots.equals(Arrays.asList(b,a)),"declared full mod roots preserve exact order");
+  Path current=Files.createDirectories(b.resolve("42.0")),future=Files.createDirectories(b.resolve("42.99"));
+  Files.write(b.resolve("mod.info"),"id=YakiHR\n".getBytes(StandardCharsets.UTF_8));
+  Files.write(current.resolve("mod.info"),"id=YakiHRB42\n".getBytes(StandardCharsets.UTF_8));
+  Files.write(future.resolve("mod.info"),"id=FutureId\n".getBytes(StandardCharsets.UTF_8));
+  Object versioned=load(file,text+"activeManaged=\nactiveComponents=\nactiveOrder=\njavaRules=\n",game,home);
+  check(type.getMethod("discoveryRoots").invoke(versioned).equals(Arrays.asList(b.toString(),a.toString())),
+        "a B41/B42/future ID in the same pinned frozen root remains visible to native discovery");
+  for(String selected:Arrays.asList("YakiHR","YakiHRB42")){
+   List<String> active=new ArrayList<String>(Arrays.asList(selected,"FlatMod"));
+   type.getMethod("normalizeActive",List.class,List.class).invoke(versioned,active,null);
+   check(active.equals(Arrays.asList(selected,"FlatMod")),"a frozen branch retains its own selected ID "+selected);
+  }
+  Path unapproved=Files.write(current.resolve("unapproved.jar"),new byte[]{1});
+  Method allows=type.getDeclaredMethod("allows",Path.class,String.class);allows.setAccessible(true);
+  check(Boolean.FALSE.equals(allows.invoke(versioned,unapproved,"example.mod")),"a valid frozen multi-ID root does not authorize an undeclared Java file");
+  Path bridge=user.resolve("mods/OrangeLauncherSession");Files.createDirectories(bridge.resolve("42"));
+  Files.write(bridge.resolve("mod.info"),"id=OrangeLauncherSession\n".getBytes(StandardCharsets.UTF_8));
+  Files.write(bridge.resolve("42/mod.info"),"id=ForeignBridge\n".getBytes(StandardCharsets.UTF_8));
+  invalid(file,text,game,home,"the temporary live bridge still rejects a foreign versioned identity");
+  Files.delete(bridge.resolve("42/mod.info"));Files.delete(bridge.resolve("42"));Files.delete(bridge.resolve("mod.info"));Files.delete(bridge);
   String choice="choices="+Base64.getEncoder().encodeToString("OldMod".getBytes(StandardCharsets.UTF_8))+":"+Base64.getEncoder().encodeToString("NewMod".getBytes(StandardCharsets.UTF_8))+","+Base64.getEncoder().encodeToString("SkippedMod".getBytes(StandardCharsets.UTF_8))+":\n";
   Object withChoices=load(file,text+choice,game,home);
   @SuppressWarnings("unchecked") Map<String,String> choices=(Map<String,String>)type.getField("choices").get(withChoices);

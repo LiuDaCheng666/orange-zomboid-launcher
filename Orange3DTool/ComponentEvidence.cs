@@ -3,10 +3,11 @@ namespace PZ3D {static class ComponentEvidence {
  static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=4194304};}
  internal sealed class FileVersion {
   public string value="",field="",minimum="",maximum="",range="unavailable";
+  public string[] requires=new string[0];
  }
  static string MetadataValue(Dictionary<string,string> metadata,string key){string value;return metadata.TryGetValue(key,out value)?value:"";}
  internal static FileVersion ReadFileVersion(Engine engine,ulong item,string id,GameVersionInfo game,string selectedRoot,CancellationToken token){
-  var result=new FileVersion();Version current=game.number;
+  var result=new FileVersion{requires=LauncherComponents.Dependencies(id,null)};Version current=game.number;
   if(current==null)return result;
   try{
    token.ThrowIfCancellationRequested();
@@ -20,6 +21,8 @@ namespace PZ3D {static class ComponentEvidence {
    var budget=new LaunchReadBudget(16777216,10000);budget.Checkpoint=(path,bytes)=>token.ThrowIfCancellationRequested();
    string source=string.IsNullOrEmpty(selectedRoot)?InstallWorkflow.Source(engine,item,budget):Path.GetDirectoryName(Path.GetDirectoryName(selectedRoot));
    var files=ViewpointAddons.ResolveSource(source,id,current,budget,selectedRoot,true);
+   var declared=SaveProfiles.Edges(files.Metadata,"require");
+   result.requires=LauncherComponents.Dependencies(id,declared);
    foreach(string field in new[]{"modversion","version"}){
     string value=MetadataValue(files.Metadata,field);
     if(value!=""){result.value=value;result.field=field;break;}
@@ -32,11 +35,7 @@ namespace PZ3D {static class ComponentEvidence {
    if(result.minimum==""&&result.maximum==""){result.range="undeclared";return result;}
    result.range="invalid";
    if(result.minimum.Length>64||result.maximum.Length>64)return result;
-   string numeric=current.ToString();
-   bool below=result.minimum!=""&&JavaComponents.CompareVersion(numeric,result.minimum,false)<0;
-   bool above=result.maximum!=""&&JavaComponents.CompareVersion(numeric,result.maximum,true)>0;
-   if(result.minimum!=""&&result.maximum!=""&&JavaComponents.CompareVersion(result.minimum,result.maximum,true)>0)return result;
-   result.range=below||above?"outside":"within";
+   result.range=JavaComponents.GameRange(current.ToString(),result.minimum,result.maximum)==0?"within":"outside";
   }catch(OperationCanceledException){throw;}catch(Exception){/* Missing, unreadable or ambiguous sources carry no compatibility claim. */}
   return result;
  }

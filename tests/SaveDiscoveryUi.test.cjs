@@ -7,7 +7,7 @@ function context(options = {}) {
  const requests = [], model = {selected:'Sandbox/Gone', revision:0, list:null, error:'', reading:null, needsRead:true, checks:{}, checking:new Map()};
  const value = {stamp:'a'.repeat(64), saves:[{id:'Sandbox/Beta',name:'Beta'}], snapshots:[], selectedSaveId:'Sandbox/Beta', selectionChanged:true, warnings:['所选存档已不可用，已重新读取当前存档列表。']};
  const box = {model, state:{busy:false}, requests, saveName:()=> 'Beta', locked:()=>false, row:()=>'', esc:String, identity:()=> 'same-owner', paint:()=>{}, sync:()=>{if(options.changed){model.selected='';return true;}return false;}, request:async(action,payload)=>{requests.push({action,payload});return value;}};
- vm.createContext(box);vm.runInContext(line('readListValue')+'\n'+line('readList')+'\n'+line('workspace')+'\n'+line('richSaves')+'\nthis.api={readListValue,readList,workspace,richSaves};',box);return box;
+ vm.createContext(box);vm.runInContext(line('historyRows')+'\n'+line('readListValue')+'\n'+line('readList')+'\n'+line('workspace')+'\n'+line('richSaves')+'\nthis.api={readListValue,readList,workspace,richSaves};',box);return box;
 }
 (async()=>{
  let failed=0;
