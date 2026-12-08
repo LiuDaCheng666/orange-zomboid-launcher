@@ -60,7 +60,8 @@ public final class Session {
      * Stop at the endpoint header; usernames and passwords are never inspected. */
     public boolean pendingDirectServer(long nowSeconds){
         try{
-            Path request=user.resolve("Lua/OrangeLauncherSession.request.txt");
+            Path scoped=user.resolve("mod_storage/orangelaunchersession/OrangeLauncherSession.request.txt");
+            Path request=Files.exists(scoped,LinkOption.NOFOLLOW_LINKS)?scoped:user.resolve("Lua/OrangeLauncherSession.request.txt");
             if(!canonical(request)||!Files.isRegularFile(request)||Files.size(request)>16384)return false;
             String[] header=new String[8];
             try(Reader reader=Files.newBufferedReader(request,StandardCharsets.UTF_8)){

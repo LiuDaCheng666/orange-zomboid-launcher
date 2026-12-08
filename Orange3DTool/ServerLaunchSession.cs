@@ -38,10 +38,44 @@ namespace PZ3D {
   static string ServerRecord(string key,params string[] values){return key+string.Concat(values.Select(value=>"\t"+Convert.ToBase64String(ServerUtf8.GetBytes(value))))+"\n";}
   internal static void ServerAtomic(string path,byte[] bytes){SnapshotFileSystem.NoReparse(path);SnapshotFileSystem.Directories.CreateDirectory(Path.GetDirectoryName(path));string temp=path+".s"+Guid.NewGuid().ToString("N").Substring(0,8);try{using(var output=new SnapshotFileSystem.Stream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(bytes,0,bytes.Length);output.Flush(true);}if(SnapshotFileSystem.Files.Exists(path))SnapshotFileSystem.Files.Replace(temp,path,null);else SnapshotFileSystem.Files.Move(temp,path);}finally{if(SnapshotFileSystem.Files.Exists(temp))SnapshotFileSystem.Files.Delete(temp);}}
   static string ServerRuntimeRoot(Engine e){return Path.Combine(e.Data,"server-sessions",Key(e));}
+  static bool BuddyOrderDisabled(FileStream file){
+   if(file.Length>1048576)throw new IOException("模组选项超过读取上限。");
+   file.Position=0;
+   using(var reader=new StreamReader(file,ServerUtf8,false,4096,true)){
+    const string prefix="tickbox|ZombieBuddy|autoFixModOrder|";
+    bool disabled=false;int rows=0;string line;
+    while((line=reader.ReadLine())!=null){
+     if(++rows>16384||line.IndexOf('\0')>=0)throw new IOException("无法安全读取现有模组选项。");
+     if(!line.StartsWith(prefix,StringComparison.Ordinal))continue;
+     string value=line.Substring(prefix.Length).Split('|')[0];
+     if(value=="true"||value=="false")disabled=value=="false";
+    }
+    return disabled;
+   }
+  }
+  // Vanilla PZAPI.ModOptions:load reads Lua/ModOptions.ini. A writer invoked
+  // by this mod in 42.23 would create a private file that vanilla never loads.
+  static void PrepareBuddyOrder(Engine e){
+   try{
+    string path=LuaFile(e,"ModOptions.ini");LauncherMaintenance.NoReparse(path);
+    Directory.CreateDirectory(Path.GetDirectoryName(path));
+    using(var file=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+     if(BuddyOrderDisabled(file))return;
+     long length=file.Length;byte[] row=ServerUtf8.GetBytes((length==0?"":"\r\n")+"tickbox|ZombieBuddy|autoFixModOrder|false\r\n");
+     if(length+row.Length>1048576)throw new IOException("追加排序选项会超过读取上限。");
+     try{
+      file.Position=length;file.Write(row,0,row.Length);file.Flush(true);
+      if(!BuddyOrderDisabled(file))throw new IOException("未能读回排序选项。");
+     }catch{file.SetLength(length);file.Flush(true);throw;}
+    }
+   }catch(Exception error){
+    try{new LauncherJournal(e.Data).Diagnostic("未能保存 Buddy 联机排序偏好，将继续使用本次运行时设置："+error.Message);}catch{}
+   }
+  }
   internal static string ServerReason(Engine e,bool busy,bool running){if(e.FrozenEnvironment==null)return LauncherLaunch.PreparationReason(e,busy,running);if(busy)return "此配置正在修改，请稍后连接。";if(running)return "游戏已经运行，请退出后再连接。";try{SaveEnvironmentRuntime.ValidateOwnedRuntime(e);e.GuardLaunch();return "";}catch(Exception error){return error.Message;}}
   static void StageServer(Engine e,ProfileLaunchRequest request){
-   request.Cancellation.ThrowIfCancellationRequested();e.GuardLaunch();if(Pending(e))throw new IOException("上一次启动会话尚未恢复。");if((GameVersionProbe.Read(e.Game)??new Version(42,0)).Major!=42)throw new IOException("此游戏版本的服务器会话加载入口尚未核实。");
-   string payload=Payload(request),nonce=payload.Split('\n')[1];var plan=ServerLaunchSelection.Capture(e,request.ServerComponents,request.Cancellation);string root=ServerRuntimeRoot(e),session=Path.Combine(root,"runtime","live-"+nonce.Substring(0,12)),bridge=Path.Combine(session,"bridge"),config=Path.Combine(session,"buddy");LauncherMaintenance.NoReparse(root);if(Directory.Exists(session))throw new IOException("服务器会话目录已存在。");foreach(string path in RequestFiles(e)){LauncherMaintenance.NoReparse(path);if(File.Exists(path))throw new IOException("存在上次启动请求，未覆盖。");}
+   request.Cancellation.ThrowIfCancellationRequested();e.GuardLaunch();if(Pending(e))throw new IOException("上一次启动会话尚未恢复。");var version=GameVersionProbe.Read(e.Game)??new Version(42,0);if(version.Major!=42)throw new IOException("此游戏版本的服务器会话加载入口尚未核实。");
+   string payload=Payload(request),nonce=payload.Split('\n')[1];var plan=ServerLaunchSelection.Capture(e,request.ServerComponents,request.Cancellation);string root=ServerRuntimeRoot(e),session=Path.Combine(root,"runtime","live-"+nonce.Substring(0,12)),bridge=Path.Combine(session,"bridge"),config=Path.Combine(session,"buddy");LauncherMaintenance.NoReparse(root);if(Directory.Exists(session))throw new IOException("服务器会话目录已存在。");CheckRequestSlot(e);
    bool journaled=false;try{
     Directory.CreateDirectory(config);Directory.CreateDirectory(Path.Combine(session,"mods"));var files=BridgeFiles(bridge,false);foreach(var file in files){request.Cancellation.ThrowIfCancellationRequested();ServerAtomic(file.Key,file.Value);}string[] enabled=plan.Ids.Concat(new[]{ModId}).ToArray();ServerAtomic(Path.Combine(session,"mods/default.txt"),SaveProfiles.ReplaceDefaultMods(plan.Original,plan.ForceChinese?new[]{ModId,ForcedChineseTranslation.Id}:new[]{ModId}));ServerAtomic(Path.Combine(session,"mods/loaded.txt"),ServerUtf8.GetBytes(string.Join("\n",plan.ForceChinese?new[]{ModId,ForcedChineseTranslation.Id}:new[]{ModId})));string agent=Path.Combine(session,"OrangeLive.jar");ServerAtomic(agent,BundledAssets.ReadOwnAsset("OrangeLive.jar"));
     var body=new StringBuilder("OZLLIVE1\n").Append(ServerRecord("game",e.Game)).Append(ServerRecord("user",e.User)).Append(ServerRecord("context",root)).Append(ServerRecord("choices",session)).Append(ServerRecord("vanilla","false")).Append(ServerRecord("server-components",plan.Mode));
@@ -50,9 +84,9 @@ namespace PZ3D {
     ServerAtomic(Path.Combine(config,"config.json"),ServerUtf8.GetBytes("{\"trusted_authors\":[],\"preload_mods\":{},\"auto_fix_mod_order\":false,\"fix_approval_dialog_cursor\":false}"));ServerAtomic(Path.Combine(config,"mod_approvals.json"),ServerUtf8.GetBytes(Json.Serialize(new{formatVersion=2,mods=plan.Rows.Where(row=>row.Jar!=null&&row.Decision!=null).Select(row=>new{id=row.Id,jar_hash=row.Sha256,decision=row.Decision.Value}).ToArray()})));
     string manifest=Path.Combine(session,"live.manifest");ServerAtomic(manifest,ServerUtf8.GetBytes(body.ToString()));string hash=DlssInstaller.HashFile(manifest);var args=new List<string>{"-Dozl.live.manifest="+manifest,"-Dozl.live.sha256="+hash,"-javaagent:"+agent};if(plan.Buddy!=null){args.Add("-Dzb.config_dir="+config);args.Add(BuddyLaunchArguments.InteractiveAgent(buddyPath));}
     args.AddRange(GameStartupComponent.PrepareServerSession(e,nonce,session,root));
-    var prepared=new LiveModDiscovery.Session{ServerComponents=plan.Mode,Directory=session,Manifest=manifest,ManifestHash=hash,VmArguments=args.ToArray(),EnabledIds=enabled,SelectedRoots=plan.Rows.Select(row=>row.SourceRoot).Concat(new[]{bridge}).ToArray(),Warnings=plan.Warnings};
+    bool scoped=UsesModStorage(version);var prepared=new LiveModDiscovery.Session{ApplyServerBuddyOrder=scoped&&plan.Buddy!=null,ServerComponents=plan.Mode,Directory=session,Manifest=manifest,ManifestHash=hash,VmArguments=args.ToArray(),EnabledIds=enabled,SelectedRoots=plan.Rows.Select(row=>row.SourceRoot).Concat(new[]{bridge}).ToArray(),Warnings=plan.Warnings};
     var record=new ProfileSessionRecord{Game=e.Game,User=e.User,Token=Key(e),Nonce=nonce,Kind="server",ServerComponents=plan.Mode,ServerRuntimeRoot=root,ConfigurationRoot=e.OwnedLaunch?e.OwnedConfiguration.Root:null,State="prepared",CreatedUtc=DateTime.UtcNow.ToString("o"),Original=plan.Original==null?null:Convert.ToBase64String(plan.Original),AppliedHash=DlssInstaller.Hash(plan.Original??new byte[0]),SessionDirectory=session,BridgeDirectory=bridge,SessionVmArguments=prepared.VmArguments,CaptureEndpoint=request.Host+":"+request.Port};try{record.CaptureRevision=ServerWorkshopCatalog.Revision(e.Data,record.CaptureEndpoint);}catch{record.CaptureRevision=null;}foreach(var file in files)record.Files[file.Key]=DlssInstaller.Hash(file.Value);
-    ValidateServerRecord(e,record);plan.Evidence.Validate(()=>request.Cancellation.ThrowIfCancellationRequested());if(request.ValidateBeforeStage!=null)request.ValidateBeforeStage();request.Cancellation.ThrowIfCancellationRequested();ServerAtomic(Journal(e),ServerUtf8.GetBytes(Json.Serialize(record)));journaled=true;Directory.CreateDirectory(Path.Combine(e.User,"Lua"));PrivateRequest(LuaFile(e,RequestName),payload);ServerAtomic(LuaFile(e,StatusName),ServerUtf8.GetBytes("prepared\n"));e.LiveSession=prepared;
+    ValidateServerRecord(e,record);plan.Evidence.Validate(()=>request.Cancellation.ThrowIfCancellationRequested());if(request.ValidateBeforeStage!=null)request.ValidateBeforeStage();request.Cancellation.ThrowIfCancellationRequested();ServerAtomic(Journal(e),ServerUtf8.GetBytes(Json.Serialize(record)));journaled=true;PublishRequest(e,payload,scoped,true);e.LiveSession=prepared;
    }catch{if(journaled)Recover(e,true);else if(Directory.Exists(session))RemoveServerRuntime(e,session);throw;}
   }
   static void ValidateServerRecord(Engine e,ProfileSessionRecord record){if(record.Kind!="server"||ServerLaunchSelection.Mode(record.ServerComponents)!=record.ServerComponents||!VersionLibrary.Same(record.ServerRuntimeRoot,ServerRuntimeRoot(e))||!System.Text.RegularExpressions.Regex.IsMatch(record.Nonce??"","^[a-f0-9]{32}$")||!VersionLibrary.Same(record.SessionDirectory,Path.Combine(ServerRuntimeRoot(e),"runtime","live-"+record.Nonce.Substring(0,12)))||!VersionLibrary.Same(record.BridgeDirectory,Path.Combine(record.SessionDirectory,"bridge")))throw new IOException("服务器会话记录不属于此配置。");// Recovery describes the release that created this session. Do not read or
@@ -62,7 +96,7 @@ namespace PZ3D {
   static void RemoveServerRuntime(Engine e,string session){if(!VersionLibrary.Same(Path.GetDirectoryName(Path.GetFullPath(session)),Path.Combine(ServerRuntimeRoot(e),"runtime"))||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(session),"^live-[a-f0-9]{12}$"))throw new IOException("服务器会话清理目录无效。");LauncherMaintenance.NoReparse(session);if(!Directory.Exists(session))return;VerifyServerTree(session);SnapshotFileSystem.Directories.Delete(session,true);}
   static void VerifyServerTree(string root){SnapshotFileSystem.NoReparse(root);foreach(string child in SnapshotFileSystem.Directories.EnumerateFileSystemEntries(root)){SnapshotFileSystem.NoReparse(child);if((SnapshotFileSystem.Files.GetAttributes(child)&FileAttributes.Directory)!=0)VerifyServerTree(child);}}
   internal static ProfileSessionRecord ServerSession(Engine e,string nonce){if(!Pending(e))return null;var record=Load(e);return record.ServerRuntimeRoot!=null&&record.Nonce==nonce?record:null;}
-  static string RecoverServer(Engine e,ProfileSessionRecord record){ValidateServerRecord(e,record);ClearRequest(e);RemoveServerRuntime(e,record.SessionDirectory);File.Delete(Journal(e));e.LiveSession=null;return "已清理本次服务器会话，保留原启动配置与快照。";}
+  static string RecoverServer(Engine e,ProfileSessionRecord record){ValidateServerRecord(e,record);ClearRequest(e,record.Nonce);RemoveServerRuntime(e,record.SessionDirectory);File.Delete(Journal(e));e.LiveSession=null;return "已清理本次服务器会话，保留原启动配置与快照。";}
   static System.Diagnostics.ProcessStartInfo ServerStartInfo(Engine e){
    System.Diagnostics.ProcessStartInfo start;string[] source;
    if(e.OwnedLaunch){int major=(GameVersionProbe.Read(e.Game)??new Version(42,0)).Major;start=e.OwnedConfiguration.BuildStartInfo(major);source=e.OwnedConfiguration.StockArguments(major);}

@@ -9,9 +9,9 @@ def run(lines,ready=True,throw=False):
     lua.execute('''calls={};writes={};ticks={}; menus={}; now=1000; visible=true; fail=false
 function getTimestamp() return now end
 function getFileWriter(name) return {write=function(self,s) writes[name]=s end,close=function() end} end
-function getFileReader(name) local n=0; return {readLine=function() n=n+1;return lines[n] end,close=function() end} end
+function getFileReader(name) local n=0; return {readLine=function() if writes[name]=='' then return nil end n=n+1;return lines[n] end,close=function() end} end
 Events=setmetatable({OnMainMenuEnter={Add=function(f) menus[#menus+1]=f end},OnTick={Add=function(f) ticks[#ticks+1]=f end}}, {__index=function(t,k) local event={Add=function(f) end};rawset(t,k,event);return event end})
-MainScreen={instance={delay=0,isVisible=function() return visible end},continueLatestSave=function(mode,save) if fail then error('secret not to log') end calls.save={mode,save} end}
+MainScreen={instance={delay=0,bottomPanel={},isVisible=function() return visible end},continueLatestSave=function(mode,save) if fail then error('secret not to log') end calls.save={mode,save} end}
 ConnectToServer={instance={connect=function(self,...) if fail then error('secret not to log') end calls.server={...} end}}
 ''')
     lua.globals().lines=lua.table_from(lines)

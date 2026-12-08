@@ -3,10 +3,24 @@ local finished=false
 local sessionKind=nil
 local captureNonce=nil
 local captureEndpoint=nil
+local scoped=getModStorage~=nil
+local storage=nil
+if scoped then
+    local ok,result=pcall(getModStorage,'OrangeLauncherSession')
+    if ok then storage=result end
+end
+local requestName='OrangeLauncherSession.request.txt'
+local function requestReader()
+    if scoped then return storage and storage:reader(requestName) end
+    return getFileReader(requestName,false)
+end
 local function write(name,value)
-    local out=getFileWriter(name,true,false)
+    local out
+    if scoped then out=storage and storage:writer(name) else out=getFileWriter(name,true,false) end
     if not out then error('bridge file unavailable') end
-    out:write(value);out:close()
+    local ok,reason=pcall(function() out:write(value) end)
+    out:close()
+    if not ok then error(reason) end
 end
 local function status(value) pcall(write,'OrangeLauncherSession.status.txt',value..'\n') end
 local function safe(value,limit)
@@ -54,7 +68,9 @@ local function serverOrder()
         -- Direct connect can precede Buddy's Lua settings registration. Keep the
         -- saved override for ResetLua even when there is no UI option to update.
         if option and option.setValue then option:setValue(false) end
-        persistBuddyOrder()
+        -- 42.23 scopes a mod's own file calls. The launcher prepared the
+        -- vanilla option on process submission, including when Buddy registers later.
+        if not scoped then persistBuddyOrder() end
     end)
     if not synced then print('[OZL] Buddy saved order option unavailable; runtime preference will still be attempted.') end
     local ordered=pcall(function() ZombieBuddy.setAutoFixModOrder(false) end)
@@ -62,7 +78,7 @@ local function serverOrder()
 end
 local inputNonce=nil
 local function inputRequired()
-    local reader=getFileReader('OrangeLauncherSession.request.txt',false)
+    local reader=requestReader()
     if not reader then return end
     local protocol=reader:readLine();local nonce=reader:readLine();local timestamp=tonumber(reader:readLine());reader:close()
     local now=getTimestamp()
@@ -75,13 +91,21 @@ local function tick()
     local menu=MainScreen and MainScreen.instance
     if not menu or not menu.isVisible or not menu:isVisible() or (menu.delay and menu.delay>0) then return end
     if menu.termsOfServiceDialog and menu.termsOfServiceDialog:isVisible() then inputRequired();return end
-    local reader=getFileReader('OrangeLauncherSession.request.txt',false)
+    local reader=requestReader()
     if not reader then finished=true;return end
     local lines={}
     for i=1,12 do lines[i]=reader:readLine() end
     local excess=reader:readLine();reader:close()
     finished=true
-    local scrubbed=pcall(write,'OrangeLauncherSession.request.txt','')
+    if lines[1]==nil then return end
+    local scrubbed=pcall(function()
+        write(requestName,'')
+        local remaining=requestReader()
+        if remaining then
+            local first=remaining:readLine();remaining:close()
+            if first~=nil then error('request cleanup not confirmed') end
+        end
+    end)
     if not scrubbed then status('failed-request-cleanup');return end
     local timestamp=tonumber(lines[3]);local now=getTimestamp()
     local valid=lines[1]=='ORANGE1' and safe(lines[2],32) and #lines[2]==32 and lines[2]:match('^[a-f0-9]+$') and timestamp and now>=timestamp and now-timestamp<=600 and not excess

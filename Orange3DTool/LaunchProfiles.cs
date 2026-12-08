@@ -32,10 +32,69 @@ namespace PZ3D {
   const string ModId="OrangeLauncherSession";const string RequestName="OrangeLauncherSession.request.txt";const string StatusName="OrangeLauncherSession.status.txt";
   const int RequestLifetimeSeconds=600;
   static string LuaFile(Engine e,string name){return Path.Combine(e.User,"Lua",name);}
-  static string[] RequestFiles(Engine e){return new[]{LuaFile(e,RequestName),LuaFile(e,"OrangeLauncherSession.request"),Path.Combine(e.User,"OrangeLauncherSession.request")};}
+  const string WorkshopName="OrangeLauncherWorkshop.txt";
+  static string ScopedFile(Engine e,string name){return Path.Combine(e.User,"mod_storage",ModId.ToLowerInvariant(),name);}
+  static bool UsesModStorage(Version version){return version!=null&&version>=new Version(42,23);}
+  static string[] RequestFiles(Engine e){return new[]{ScopedFile(e,RequestName),LuaFile(e,RequestName),LuaFile(e,"OrangeLauncherSession.request"),Path.Combine(e.User,"OrangeLauncherSession.request")};}
+  static string RequestOwner(string path,out long created){
+   created=0;
+   long size=new FileInfo(path).Length;
+   if(size==0||size>16384)return null;
+   using(var reader=new StreamReader(path,Encoding.UTF8,true)){
+    if(reader.ReadLine()!="ORANGE1")return null;
+    string nonce=reader.ReadLine();
+    return Regex.IsMatch(nonce??"",@"^[a-f0-9]{32}$")&&long.TryParse(reader.ReadLine(),out created)&&created>0?nonce:null;
+   }
+  }
+  static bool OtherSessionUsesCache(Engine e){
+   string current=Journal(e),dir=Path.GetDirectoryName(current);LauncherMaintenance.NoReparse(dir);
+   if(!Directory.Exists(dir))return false;
+   foreach(string path in Directory.EnumerateFiles(dir,"*.json")){
+    if(VersionLibrary.Same(current,path))continue;
+    try{
+     LauncherMaintenance.NoReparse(path);if(new FileInfo(path).Length>MaxJournalBytes)continue;
+     var record=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(path));
+     if(record==null||!VersionLibrary.Same(record.User,e.User)||record.Token!=SessionKey(record.Game,record.User)||
+        !string.Equals(Path.GetFileNameWithoutExtension(path),record.Token,StringComparison.OrdinalIgnoreCase))continue;
+     if(RecordedAlive(record)||!e.TestMode&&GameProcessGuard.IsSessionRunning(record.Game,e.ProcessInventory))return true;
+     DateTime created;if(!DateTime.TryParse(record.CreatedUtc,out created))continue;
+     double age=(DateTime.UtcNow-created.ToUniversalTime()).TotalSeconds;
+     if(age>=0&&(record.State=="prepared"&&age<90||record.State=="launched"&&record.Pid==0&&record.Kind=="normal"&&
+                  record.ConfigurationMode==null&&record.SnapshotId==null&&age<180))return true;
+    }catch(Exception){/* Only an identifiable journal for this same cache owns its request. */}
+   }
+   return false;
+  }
+  static void CheckRequestSlot(Engine e,bool removeRetired=false){
+   if(!removeRetired&&OtherSessionUsesCache(e))throw new IOException("同一存档目录的启动会话尚未恢复，请先退出该次游戏。");
+   foreach(string path in RequestFiles(e)){
+    LauncherMaintenance.NoReparse(path);
+    if(!File.Exists(path))continue;
+    long created;
+    if(new FileInfo(path).Length!=0&&(RequestOwner(path,out created)==null||created>=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-RequestLifetimeSeconds))throw new IOException("存在上次启动请求，未覆盖。");
+    if(removeRetired)File.Delete(path);
+   }
+  }
+  static void PublishRequest(Engine e,string payload,bool scoped,bool server){
+   // The game reads ModStorage first. Publish credentials once at the path its
+   // writer will scrub. Remove older tombstones only after journaling the launch.
+   CheckRequestSlot(e,true);
+   string path=scoped?ScopedFile(e,RequestName):LuaFile(e,RequestName);
+   string status=scoped?ScopedFile(e,StatusName):LuaFile(e,StatusName);
+   string oldStatus=scoped?LuaFile(e,StatusName):ScopedFile(e,StatusName);
+   LauncherMaintenance.NoReparse(oldStatus);if(File.Exists(oldStatus))File.Delete(oldStatus);
+   if(server)foreach(string receipt in new[]{ScopedFile(e,WorkshopName),LuaFile(e,WorkshopName)}){
+    LauncherMaintenance.NoReparse(receipt);if(File.Exists(receipt))File.Delete(receipt);
+   }
+   LauncherMaintenance.NoReparse(path);
+   Directory.CreateDirectory(Path.GetDirectoryName(path));
+   PrivateRequest(path,payload);
+   Atomic(status,Encoding.UTF8.GetBytes("prepared\n"));
+  }
   const int MaxJournalBytes=8388608;
   static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=MaxJournalBytes};
-  public static string Key(Engine e){return DlssInstaller.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(e.Game).ToUpperInvariant()+"|"+Path.GetFullPath(e.User).ToUpperInvariant()));}
+  static string SessionKey(string game,string user){return DlssInstaller.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(game).ToUpperInvariant()+"|"+Path.GetFullPath(user).ToUpperInvariant()));}
+  public static string Key(Engine e){return SessionKey(e.Game,e.User);}
   internal static string Journal(Engine e){return Path.Combine(e.Data,"launch-sessions",Key(e)+".json");}
   static string MutexName(Engine e){return "Local\\OrangeLaunch-"+DlssInstaller.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(e.User).ToUpperInvariant()));}
   public static string Recover(Engine e,bool force=false,string expectedNonce=null){using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{try{acquired=mutex.WaitOne(5000);}catch(AbandonedMutexException){acquired=true;}if(!acquired)return "另一个启动任务正在准备，请稍后恢复。";if(PlayProfileTransaction.Pending(e))return PlayProfileTransaction.PendingMessage;if(!Pending(e))return "";if(expectedNonce!=null&&Load(e).Nonce!=expectedNonce)return "旧会话已结束；未改动新会话。";return RecoverUnlocked(e,force);}finally{if(acquired)mutex.ReleaseMutex();}}}
@@ -61,7 +120,18 @@ namespace PZ3D {
   // The caller holds the default-writer lease. Only a valid owned applied snapshot
   // is rebased; a player's current edits must keep their existing recovery behavior.
   internal static byte[] RetirePresentationRecord(Engine e,byte[] before,byte[] after){if(!Pending(e))return null;var record=Load(e);bool changed=false;if(record.Original!=null){byte[] original=Convert.FromBase64String(record.Original),clean=PresentationBridge.RemoveRow(original);if(!original.SequenceEqual(clean)){record.Original=Convert.ToBase64String(clean);changed=true;}}if(before!=null&&DlssInstaller.Hash(before)==record.AppliedHash&&!PlayProfileTransaction.Same(before,after)){record.AppliedHash=DlssInstaller.Hash(after);changed=true;}return changed?Encoding.UTF8.GetBytes(Json.Serialize(record)):null;}
-  public static void ExpireRequest(Engine e,string expectedNonce){using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}if(!acquired||!Pending(e))return;var record=Load(e);DateTime created;if(record.Nonce!=expectedNonce||!DateTime.TryParse(record.CreatedUtc,out created)||DateTime.UtcNow-created.ToUniversalTime()<TimeSpan.FromSeconds(RequestLifetimeSeconds))return;bool hasRequest=false;foreach(string request in RequestFiles(e)){LauncherMaintenance.NoReparse(request);if(File.Exists(request)&&new FileInfo(request).Length>0)hasRequest=true;}if(hasRequest){ClearRequest(e);Atomic(LuaFile(e,StatusName),Encoding.UTF8.GetBytes("expired-or-invalid-request\n"));}}finally{if(acquired)mutex.ReleaseMutex();}}}
+  public static void ExpireRequest(Engine e,string expectedNonce){using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}if(!acquired||!Pending(e))return;var record=Load(e);DateTime created;if(record.Nonce!=expectedNonce||!DateTime.TryParse(record.CreatedUtc,out created)||DateTime.UtcNow-created.ToUniversalTime()<TimeSpan.FromSeconds(RequestLifetimeSeconds)||OtherSessionUsesCache(e))return;
+   string first=null,status=null;bool hasRequest=false;
+   foreach(string request in RequestFiles(e)){
+    LauncherMaintenance.NoReparse(request);if(!File.Exists(request))continue;
+    if(first==null)first=request;
+    if(new FileInfo(request).Length==0)continue;
+    long timestamp;string owner=RequestOwner(request,out timestamp);if(owner!=null&&owner!=record.Nonce)continue;
+    hasRequest=true;
+    if(request==first)status=request==ScopedFile(e,RequestName)?ScopedFile(e,StatusName):LuaFile(e,StatusName);
+   }
+   if(hasRequest){ClearRequest(e,record.Nonce);if(status!=null)Atomic(status,Encoding.UTF8.GetBytes("expired-or-invalid-request\n"));}
+  }finally{if(acquired)mutex.ReleaseMutex();}}}
   static bool Alive(Process process){if(process==null)return false;try{return !process.HasExited;}catch{return false;}}
   static void Timed(Action<string,long> timing,string phase,Stopwatch watch){if(timing!=null)try{timing(phase,watch.ElapsedMilliseconds);}catch{ /* Timing is diagnostic and cannot change the launch transaction. */ }}
   static bool RecordedAlive(ProfileSessionRecord record){if(record.Pid<=0||record.Birth<=0)return false;try{using(var process=Process.GetProcessById(record.Pid))return !process.HasExited&&process.StartTime.ToUniversalTime().Ticks==record.Birth;}catch(ArgumentException){return false;}catch(InvalidOperationException){return false;}catch{return true;}}
@@ -123,30 +193,45 @@ namespace PZ3D {
    var watch=Stopwatch.StartNew();
    e.GuardLaunch();foreach(string path in new[]{e.User,e.Mods,e.Data,Journal(e)})LauncherMaintenance.NoReparse(path);if(Pending(e))throw new Exception("上一次启动配置尚未恢复，请查看启动状态。");string payload=Payload(r);
    byte[] original=File.Exists(e.Mods)?File.ReadAllBytes(e.Mods):null;if(original!=null&&original.Length>1048576)throw new Exception("模组清单异常过大。");string text=original==null?"VERSION = 1,\r\nmods\r\n{\r\n}\r\nmaps\r\n{\r\n}\r\n":new UTF8Encoding(false,true).GetString(original).TrimStart('\uFEFF');string next=BuildDefault(text,r.Kind,Retained(e));var translations=r.Kind=="server"&&!LegacyBuild(e)?ServerLaunchTranslations.Build(e,SaveProfiles.DefaultMods(original)):new Dictionary<string,byte[]>();if(translations.Count>0){foreach(string id in ServerLaunchTranslations.Ids.Where(id=>translations.ContainsKey(Path.Combine(ServerLaunchTranslations.Root(e,id),"42","mod.info")))){string root=ServerLaunchTranslations.Root(e,id);LauncherMaintenance.NoReparse(root);if(Directory.Exists(root))throw new Exception("发现已有同名联机汉化目录，未覆盖。");}byte[] nextBytes=Encoding.UTF8.GetBytes(next);next=Encoding.UTF8.GetString(SaveProfiles.ReplaceDefaultMods(nextBytes,SaveProfiles.DefaultMods(nextBytes).Concat(ServerLaunchTranslations.GeneratedIds(e,SaveProfiles.DefaultMods(original),translations)).Distinct().ToArray()));}byte[] applied=new UTF8Encoding(original!=null&&original.Length>=3&&original[0]==239&&original[1]==187&&original[2]==191).GetPreamble().Concat(new UTF8Encoding(false).GetBytes(next)).ToArray();
-   string folder=Path.Combine(e.User,"mods",ModId);LauncherMaintenance.NoReparse(folder);if(Directory.Exists(folder))throw new Exception("发现已有同名启动桥接目录，未覆盖。");string request=LuaFile(e,RequestName),status=LuaFile(e,StatusName);LauncherMaintenance.NoReparse(status);foreach(string oldRequest in RequestFiles(e)){LauncherMaintenance.NoReparse(oldRequest);if(File.Exists(oldRequest))throw new Exception("存在上次启动请求，未覆盖。");}
+   string folder=Path.Combine(e.User,"mods",ModId);LauncherMaintenance.NoReparse(folder);if(Directory.Exists(folder))throw new Exception("发现已有同名启动桥接目录，未覆盖。");CheckRequestSlot(e);bool scoped=UsesModStorage(GameVersionProbe.Read(e.Game));
    var record=new ProfileSessionRecord{ConfigurationId=e.LaunchConfiguration==null?null:e.LaunchConfiguration.Id,SnapshotId=e.FrozenEnvironment==null?null:e.FrozenEnvironment.Id,SnapshotManifestHash=e.FrozenEnvironment==null?null:e.FrozenEnvironment.ManifestHash,Game=e.Game,User=e.User,Original=original==null?null:Convert.ToBase64String(original),AppliedHash=DlssInstaller.Hash(applied),CreatedUtc=DateTime.UtcNow.ToString("o"),State="prepared",Kind=r.Kind,Token=Key(e),Nonce=payload.Split('\n')[1],CaptureEndpoint=r.Kind=="server"?r.Host+":"+r.Port:null};
    if(record.CaptureEndpoint!=null){try{record.CaptureRevision=ServerWorkshopCatalog.Revision(e.Data,record.CaptureEndpoint);}catch{record.CaptureRevision=null;}}
    var files=BridgeFiles(folder,LegacyBuild(e));
    foreach(var file in translations)files.Add(file.Key,file.Value);foreach(var file in files)record.Files[file.Key]=DlssInstaller.Hash(file.Value);
    ValidateRecord(e,record);byte[] journalBytes=Encoding.UTF8.GetBytes(Json.Serialize(record));if(journalBytes.Length>MaxJournalBytes)throw new Exception("联机汉化文件记录过大，未改动配置。");Timed(r.Timing,"stage-plan",watch);if(r.ValidateBeforeStage!=null)r.ValidateBeforeStage();watch.Restart();Atomic(Journal(e),journalBytes);
-   try{foreach(var file in files)Atomic(file.Key,file.Value);Directory.CreateDirectory(Path.GetDirectoryName(request));PrivateRequest(request,payload);Atomic(status,Encoding.UTF8.GetBytes("prepared\n"));if(!SameOriginal(e.Mods,original))throw new Exception("准备期间本地模组清单改变，拒绝覆盖。");if(!e.TestMode&&e.RuntimeRunning(true))throw new Exception("客户端或无法核实用途的游戏 Java 已运行，取消重复启动。");Atomic(e.Mods,applied);}catch{Recover(e,true);throw;}finally{Timed(r.Timing,"stage-write",watch);}
+   try{foreach(var file in files)Atomic(file.Key,file.Value);r.Cancellation.ThrowIfCancellationRequested();PublishRequest(e,payload,scoped,r.Kind=="server");if(!SameOriginal(e.Mods,original))throw new Exception("准备期间本地模组清单改变，拒绝覆盖。");if(!e.TestMode&&e.RuntimeRunning(true))throw new Exception("客户端或无法核实用途的游戏 Java 已运行，取消重复启动。");Atomic(e.Mods,applied);}catch{Recover(e,true);throw;}finally{Timed(r.Timing,"stage-write",watch);}
   }
   static bool SameOriginal(string file,byte[] original){return original==null?!File.Exists(file):File.Exists(file)&&File.ReadAllBytes(file).SequenceEqual(original);}
   // Cached monitor images validate exact owned paths without loading UI assets.
   static void ValidateRecord(Engine e,ProfileSessionRecord record){if(record.ServerRuntimeRoot!=null){ValidateServerRecord(e,record);return;}if(record.SnapshotId!=null){var snapshot=SaveEnvironments.FindOwned(e.Data,e.Game,e.User);if(snapshot==null||snapshot.Id!=record.SnapshotId||snapshot.ManifestHash!=record.SnapshotManifestHash)throw new IOException("启动记录的快照版本已变化，未覆盖快照文件。");}if(record.ConfigurationMode!=null){ValidateOwnedRecord(e,record);return;}if(record.Files==null||record.Files.Count<2||record.Files.Count>4096||!Regex.IsMatch(record.Nonce??"",@"^[a-f0-9]{32}$")||!Regex.IsMatch(record.AppliedHash??"",@"^[A-F0-9]{64}$"))throw new Exception("启动恢复记录缺少有效会话及文件校验。");string folder=Path.Combine(e.User,"mods",ModId);bool legacy=record.Files.ContainsKey(Path.Combine(folder,"mod.info"));var owned=legacy?new[]{Path.Combine(folder,"mod.info"),Path.Combine(folder,"media","lua","client","OrangeLaunchBridge.lua")}:new[]{Path.Combine(folder,"common","mod.info"),Path.Combine(folder,"42","mod.info"),Path.Combine(folder,"42","media","lua","client","OrangeLaunchBridge.lua")};var allowed=new HashSet<string>(owned.Select(Path.GetFullPath),StringComparer.OrdinalIgnoreCase);var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);foreach(var file in record.Files){string path=Path.GetFullPath(file.Key);if((!allowed.Contains(path)&&!ServerLaunchTranslations.OwnedPath(e,path))||!seen.Add(path)||!Regex.IsMatch(file.Value??"",@"^[A-F0-9]{64}$"))throw new Exception("启动恢复记录文件越界或校验无效。");LauncherMaintenance.NoReparse(path);}if(!allowed.IsSubsetOf(seen))throw new Exception("启动恢复记录缺少启动脚本。");if(record.Original!=null&&Convert.FromBase64String(record.Original).Length>1048576)throw new Exception("启动恢复原文件异常过大。");}
   static ProfileSessionRecord Load(Engine e){LauncherMaintenance.NoReparse(Journal(e));if(new FileInfo(Journal(e)).Length>MaxJournalBytes)throw new Exception("启动恢复记录异常过大。");var r=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(Journal(e)));if(r==null||!string.Equals(Path.GetFullPath(r.Game),Path.GetFullPath(e.Game),StringComparison.OrdinalIgnoreCase)||!string.Equals(Path.GetFullPath(r.User),Path.GetFullPath(e.User),StringComparison.OrdinalIgnoreCase)||r.Token!=Key(e))throw new Exception("启动恢复记录与游戏目录不一致。");ValidateRecord(r.ConfigurationMode==null?e:OwnedRecoveryEngine(e,r),r);return r;}
-  static void ClearRequest(Engine e){foreach(string file in RequestFiles(e)){LauncherMaintenance.NoReparse(file);if(File.Exists(file)){Atomic(file,new byte[0]);File.Delete(file);}}}
+  static void ClearRequest(Engine e,string nonce){
+   if(OtherSessionUsesCache(e))return;
+   foreach(string file in RequestFiles(e)){
+    LauncherMaintenance.NoReparse(file);if(!File.Exists(file))continue;
+    long created;string owner=RequestOwner(file,out created);if(owner!=null&&owner!=nonce)continue;
+    Atomic(file,new byte[0]);File.Delete(file);
+   }
+  }
+  static void CaptureWorkshop(Engine e,ProfileSessionRecord record){
+   Exception failure=null;
+   foreach(string path in new[]{ScopedFile(e,WorkshopName),LuaFile(e,WorkshopName)}){
+    try{if(ServerWorkshopCatalog.Capture(e.Data,record.CaptureEndpoint,record.Nonce,path,record.CaptureRevision))return;}
+    catch(Exception error){failure=error;}
+   }
+   try{new LauncherJournal(e.Data).Diagnostic(failure==null?"服务器工坊连接记录缺失或不完整，保留已有清单。":"服务器工坊连接记录读取失败："+failure.Message);}catch{}
+  }
   static string StageText(string value){if(value=="menu-ready")return "游戏主菜单已就绪。";if(value=="prepared")return "正在准备一次性启动目标。";if(value=="submitted-save")return "读档请求已交给游戏；授权、版本转换等提示仍由游戏处理。";if(value=="submitted-server")return "服务器连接请求已提交。";if(value=="connection-failed")return "服务器连接失败；请查看游戏连接提示和日志后重试。";if(value.StartsWith("failed")||value.StartsWith("invalid")||value.StartsWith("expired"))return "自动直达未完成，请在游戏原入口继续；退出后恢复本地清单。";return value==""?"":"启动状态需检查。";}
   static string RecoverUnlocked(Engine e,bool force=false){if(!Pending(e))return "";if(!e.TestMode&&GameProcessGuard.IsSessionRunning(e.Game,e.ProcessInventory))return "客户端或无法核实用途的游戏 Java 仍在运行；退出后清理启动会话，保留其间编辑的配置。";var r=Load(e);if(!e.TestMode&&RecordedAlive(r))return "本次启动记录的进程仍在运行，暂不清理启动会话。";DateTime created;if(!force&&r.State=="prepared"&&DateTime.TryParse(r.CreatedUtc,out created)&&DateTime.UtcNow-created.ToUniversalTime()<TimeSpan.FromSeconds(90))return "启动请求准备中，暂不覆盖临时配置。";if(!force&&r.ConfigurationMode==null&&r.SnapshotId==null&&r.Kind=="normal"&&r.State=="launched"&&r.Pid==0&&DateTime.TryParse(r.CreatedUtc,out created)&&DateTime.UtcNow-created.ToUniversalTime()<TimeSpan.FromSeconds(180))return "正在等待 Steam 启动本次客户端，暂不覆盖临时配置。";
-   if(!string.IsNullOrEmpty(r.CaptureEndpoint))try{if(!ServerWorkshopCatalog.Capture(e.Data,r.CaptureEndpoint,r.Nonce,LuaFile(e,"OrangeLauncherWorkshop.txt"),r.CaptureRevision))new LauncherJournal(e.Data).Diagnostic("服务器工坊连接记录缺失或不完整，保留已有清单。");}catch(Exception ex){try{new LauncherJournal(e.Data).Diagnostic("服务器工坊连接记录读取失败："+ex.Message);}catch{}}
+   if(!string.IsNullOrEmpty(r.CaptureEndpoint))CaptureWorkshop(e,r);
    if(r.ServerRuntimeRoot!=null)return RecoverServer(e,r);
    if(r.ConfigurationMode!=null)return RecoverOwned(OwnedRecoveryEngine(e,r),r);
    LauncherMaintenance.NoReparse(e.Mods);byte[] original=r.Original==null?null:Convert.FromBase64String(r.Original);bool applied=File.Exists(e.Mods)&&DlssInstaller.HashFile(e.Mods)==r.AppliedHash;bool edited=!applied&&!SameOriginal(e.Mods,original);
-   if(applied){if(original==null)File.Delete(e.Mods);else Atomic(e.Mods,original);}else if(edited&&File.Exists(e.Mods)){byte[] current=File.ReadAllBytes(e.Mods);string text=new UTF8Encoding(false,true).GetString(current);string pattern="(?:"+string.Join("|",new[]{ModId}.Concat(ServerLaunchTranslations.OwnedIds(e,r.Files.Keys)).Select(Regex.Escape))+")";string clean=Regex.Replace(text,@"(?m)^[ \t]*mod[ \t]*=[ \t]*"+pattern+@"[ \t]*,[^\r\n]*(?:\r?\n|$)","");if(clean!=text){if(!SameOriginal(e.Mods,current))throw new IOException("清理期间本地模组清单已改变，请重试；已保留玩家编辑。");Atomic(e.Mods,new UTF8Encoding(false).GetBytes(clean));}}ClearRequest(e);string folder=Path.Combine(e.User,"mods",ModId);foreach(var file in r.Files){LauncherMaintenance.NoReparse(file.Key);if(File.Exists(file.Key)&&DlssInstaller.HashFile(file.Key)==file.Value)File.Delete(file.Key);}ServerLaunchTranslations.RemoveEmptyParents(e,r.Files.Keys);
+   if(applied){if(original==null)File.Delete(e.Mods);else Atomic(e.Mods,original);}else if(edited&&File.Exists(e.Mods)){byte[] current=File.ReadAllBytes(e.Mods);string text=new UTF8Encoding(false,true).GetString(current);string pattern="(?:"+string.Join("|",new[]{ModId}.Concat(ServerLaunchTranslations.OwnedIds(e,r.Files.Keys)).Select(Regex.Escape))+")";string clean=Regex.Replace(text,@"(?m)^[ \t]*mod[ \t]*=[ \t]*"+pattern+@"[ \t]*,[^\r\n]*(?:\r?\n|$)","");if(clean!=text){if(!SameOriginal(e.Mods,current))throw new IOException("清理期间本地模组清单已改变，请重试；已保留玩家编辑。");Atomic(e.Mods,new UTF8Encoding(false).GetBytes(clean));}}ClearRequest(e,r.Nonce);string folder=Path.Combine(e.User,"mods",ModId);foreach(var file in r.Files){LauncherMaintenance.NoReparse(file.Key);if(File.Exists(file.Key)&&DlssInstaller.HashFile(file.Key)==file.Value)File.Delete(file.Key);}ServerLaunchTranslations.RemoveEmptyParents(e,r.Files.Keys);
    foreach(string directory in new[]{Path.Combine(folder,"42","media","lua","client"),Path.Combine(folder,"42","media","lua"),Path.Combine(folder,"42","media"),Path.Combine(folder,"42"),Path.Combine(folder,"common"),Path.Combine(folder,"media","lua","client"),Path.Combine(folder,"media","lua"),Path.Combine(folder,"media"),folder}){LauncherMaintenance.NoReparse(directory);if(Directory.Exists(directory)&&!Directory.EnumerateFileSystemEntries(directory).Any())Directory.Delete(directory);}
    File.Delete(Journal(e));return edited?"已保留会话期间修改的本地模组清单，并清理启动会话。":"已恢复启动前的本地模组清单；未修改存档或服务器配置。";
   }
-  public static object State(Engine e){string warning="";try{if(Pending(e)){Load(e);warning="存在一次性启动会话；可继续编辑配置，退出后清理会话并保留期间的编辑。";}string stage="";foreach(string status in new[]{LuaFile(e,StatusName),LuaFile(e,"OrangeLauncherSession.status"),Path.Combine(e.User,"OrangeLauncherSession.status")}){LauncherMaintenance.NoReparse(status);if(File.Exists(status)){if(new FileInfo(status).Length<=1024)stage=File.ReadAllText(status).Trim();break;}}return new{pending=Pending(e),stage=StageText(stage),warning=warning};}catch(Exception){return new{pending=Pending(e),stage="恢复需检查",warning="上次启动的临时记录无法读取，暂未清理。请通过反馈提供启动器日志。"};}}
+  public static object State(Engine e){string warning="";try{if(Pending(e)){Load(e);warning="存在一次性启动会话；可继续编辑配置，退出后清理会话并保留期间的编辑。";}string stage="";foreach(string status in new[]{ScopedFile(e,StatusName),LuaFile(e,StatusName),LuaFile(e,"OrangeLauncherSession.status"),Path.Combine(e.User,"OrangeLauncherSession.status")}){LauncherMaintenance.NoReparse(status);if(File.Exists(status)){if(new FileInfo(status).Length<=1024)stage=File.ReadAllText(status).Trim();break;}}return new{pending=Pending(e),stage=StageText(stage),warning=warning};}catch(Exception){return new{pending=Pending(e),stage="恢复需检查",warning="上次启动的临时记录无法读取，暂未清理。请通过反馈提供启动器日志。"};}}
   internal static string RecoverWatched(Engine e,string nonce){using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{while(!acquired){try{acquired=mutex.WaitOne(5000);}catch(AbandonedMutexException){acquired=true;}if(!acquired){if(!Pending(e))return "";if(Load(e).Nonce!=nonce)return "旧会话已结束；未改动新会话。";}}return Recover(e,true,nonce);}finally{if(acquired)mutex.ReleaseMutex();}}}
   // Steam keeps its original URI and arguments; the owned one-shot mod only observes menu readiness.
   internal static GameLaunchOutcome LaunchNormal(Engine e,string sessionId,Action openSteam,Action validateBeforeStage=null,Action<string,long> timing=null,CancellationToken cancellation=default(CancellationToken)){
@@ -219,7 +304,7 @@ namespace PZ3D {
     RecoverWatched(e,nonce);return 0;
    }finally{if(client!=null)client.Dispose();}
   }
-  internal static ProfileSessionRecord RecordStartedProcess(Engine e,Process process){var record=Load(e);record.Pid=process.Id;record.Birth=process.StartTime.ToUniversalTime().Ticks;record.State="launched";Atomic(Journal(e),Encoding.UTF8.GetBytes(Json.Serialize(record)));return record;}
+  internal static ProfileSessionRecord RecordStartedProcess(Engine e,Process process){var record=Load(e);record.Pid=process.Id;record.Birth=process.StartTime.ToUniversalTime().Ticks;record.State="launched";if(e.LiveSession!=null&&e.LiveSession.ApplyServerBuddyOrder)PrepareBuddyOrder(e);Atomic(Journal(e),Encoding.UTF8.GetBytes(Json.Serialize(record)));return record;}
   internal static Process StartGameProcess(ProcessStartInfo start){
    GameGraphicsPreference.PreferHighPerformance(start.FileName);
    return Process.Start(start);

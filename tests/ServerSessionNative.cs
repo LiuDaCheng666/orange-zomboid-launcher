@@ -9,6 +9,120 @@ namespace PZ3D {static class ServerSessionNative {
  sealed class Fixture {internal string Game,User,Data,Buddy,Root;internal Engine Engine;internal LauncherComponents Components;internal Fixture(string root,bool owned){Root=root;Game=Path.Combine(root,"game");User=Path.Combine(root,"用户");Data=Path.Combine(root,"data");foreach(string file in new[]{"ProjectZomboid64.exe","projectzomboid.jar","jre64/bin/java.exe","jre64/bin/server/jvm.dll","steam_api64.dll","ZNetJNI64.dll","Lighting64.dll"})Put(Path.Combine(Game,file),"isolated; never launch");Put(Path.Combine(Game,"version.txt"),"42.21.0");Put(Path.Combine(Game,"game-version.txt"),"42.21.0");Put(Path.Combine(Game,"ProjectZomboid64.json"),"{\"mainClass\":\"zombie/gameStates/MainScreenState\",\"classpath\":[\"projectzomboid.jar\"],\"vmArgs\":[\"-Xmx2g\"]}");Put(Path.Combine(User,"mods/default.txt"),"VERSION = 1,\nmods\n{\n mod = PlainSingleplayer,\n mod = CustomClient,\n}\nmaps\n{\n}\n");Put(Path.Combine(User,"mods/PlainSingleplayer/42/mod.info"),"id=PlainSingleplayer\n");Put(Path.Combine(User,"mods/CustomClient/42/mod.info"),"id=CustomClient\nrequire=ZombieBuddy\n");Buddy=Path.Combine(User,"mods/ZombieBuddy");Put(Path.Combine(Buddy,"42/mod.info"),"id=ZombieBuddy\n");Directory.CreateDirectory(Path.Combine(Buddy,"libs"));File.Copy(Path.Combine(Environment.CurrentDirectory,"Dependencies/ZombieBuddy-v2.3.4.jar"),Path.Combine(Buddy,"libs/ZombieBuddy.jar"));Engine=new Engine(Game,User,Data,true,null,_=>new System.Diagnostics.Process[0]);if(owned){Engine.BindConfiguration(new LaunchConfigurationProfiles(Data,Game,User).Resolve("launcher"));Components=Engine.OwnedComponents();Components.Select(Buddy,"ZombieBuddy",true,CancellationToken.None);Components.SaveOrdinary(new[]{"PlainSingleplayer","CustomClient"},CancellationToken.None);}else{Put(Path.Combine(Game,"zbNative.dll"),"isolated; never execute");File.Copy(Path.Combine(Buddy,"libs/ZombieBuddy.jar"),Path.Combine(Game,"ZombieBuddy.jar"));Put(Path.Combine(Game,"ProjectZomboid64.json"),"{\"mainClass\":\"zombie/gameStates/MainScreenState\",\"classpath\":[\"projectzomboid.jar\"],\"vmArgs\":[\"-Xmx2g\",\"-agentlib:zbNative\"]}");}}
  }
  static ProfileLaunchRequest Request(string mode){var r=new ProfileLaunchRequest{Kind="server",Host="127.0.0.1",Port=16261,Username="isolated",Cancellation=CancellationToken.None};var field=typeof(ProfileLaunchRequest).GetField("ServerComponents");Check(field!=null,"native launch request owns the server mode");field.SetValue(r,mode);return r;}
+ static void InstallScopedVersion(string game){
+  string jar=Path.Combine(game,"projectzomboid.jar");
+  File.Delete(jar);
+  using(var zip=System.IO.Compression.ZipFile.Open(jar,System.IO.Compression.ZipArchiveMode.Create))
+   foreach(string name in new[]{"Core.class","GameVersion.class"})
+    System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip,Path.Combine(Environment.GetEnvironmentVariable("OZL_STORAGE_VERSION_CLASSES"),"zombie/core",name),"zombie/core/"+name);
+ }
+ static bool ConsumeStagedLua(Fixture fixture,string kind){
+  string vanilla=Environment.GetEnvironmentVariable("OZL_SESSION_TEST_VANILLA_LUA");
+  if(string.IsNullOrEmpty(vanilla))return false;
+  var arguments=new[]{Path.Combine(Environment.CurrentDirectory,"tests","launch-bridge-storage-files.py"),"--staged-cache",fixture.User,"--kind",kind,
+                      "--vanilla-options",vanilla,"--buddy-options",Environment.GetEnvironmentVariable("OZL_SESSION_TEST_BUDDY_LUA")};
+  var start=new System.Diagnostics.ProcessStartInfo("python",string.Join(" ",arguments.Select(LauncherConfiguration.QuoteArgument))){UseShellExecute=false};
+  using(var process=System.Diagnostics.Process.Start(start)){process.WaitForExit();Check(process.ExitCode==0,"deployed Lua consumes the C# staged "+kind+" request");}
+  string state=Json.Serialize(LaunchProfiles.State(fixture.Engine));
+  Check(state.Contains(kind=="normal"?"游戏主菜单已就绪":kind=="save"?"读档请求已交给游戏":"服务器连接请求已提交"),"C# receives the actual Lua status for "+kind);
+  return true;
+ }
+ static void MarkProcessStarted(Engine engine){
+  using(var process=System.Diagnostics.Process.GetCurrentProcess())LaunchProfiles.RecordStartedProcess(engine,process);
+ }
+ static void ScopedStorage(string root){
+  var f=new Fixture(root,true);
+  InstallScopedVersion(f.Game);
+  Check(GameVersionProbe.Read(f.Game)==new Version(42,23,0),"fixture exposes 42.23 via production bytecode reader");
+  string lua=Path.Combine(f.User,"Lua"),scope=Path.Combine(f.User,"mod_storage","orangelaunchersession"),other=Path.Combine(f.User,"mod_storage","othermod");
+  const string req="OrangeLauncherSession.request.txt",status="OrangeLauncherSession.status.txt",workshop="OrangeLauncherWorkshop.txt";
+  string options=Path.Combine(lua,"ModOptions.ini"),initial="tickbox|ZombieBuddy|autoFixModOrder|true\r\ntextentry|Other|name|保留原值";
+  Put(options,initial);Put(Path.Combine(other,req),"keep other mod");Put(Path.Combine(scope,req),"");
+  Put(Path.Combine(scope,status),"connection-failed");Put(Path.Combine(lua,status),"submitted-save");
+  LaunchProfiles.Stage(f.Engine,Request("follow-server"));
+  Check(File.ReadAllText(options)==initial,"cancelling after successful server staging leaves the player's ordering preference unchanged");
+  LaunchProfiles.Recover(f.Engine,true);
+  LaunchProfiles.Stage(f.Engine,Request("follow-server"));
+  try{using(var unstarted=new System.Diagnostics.Process())LaunchProfiles.RecordStartedProcess(f.Engine,unstarted);throw new Exception("unstarted process recorded");}
+  catch(InvalidOperationException){}finally{LaunchProfiles.Recover(f.Engine,true);}
+  Check(File.ReadAllText(options)==initial,"a failed server-process submission leaves all option bytes unchanged");
+  foreach(string kind in new[]{"normal","save","server","server"}){
+   var request=kind=="server"?Request("follow-server"):new ProfileLaunchRequest{Kind=kind,Mode=kind=="save"?"Sandbox":null,Save=kind=="save"?"中文存档":null};
+   request.UserPassword="synthetic-character-password";request.ServerPassword="synthetic-server-password";
+   LaunchProfiles.Stage(f.Engine,request);
+   try{
+    string path=Path.Combine(scope,req);
+    Check(File.Exists(path)&&!File.Exists(Path.Combine(lua,req)),"42.23 "+kind+" publishes exactly one private request in scoped storage");
+    string[] fields=File.ReadAllLines(path);
+    Check(fields[3]==kind&&(kind!="save"||fields[5]=="中文存档"),"42.23 request retains the target");
+    Check(!Json.Serialize(LaunchProfiles.State(f.Engine)).Contains("连接失败"),"previous run cannot mask new prepared status");
+    MarkProcessStarted(f.Engine);
+    bool consumed=ConsumeStagedLua(f,kind);
+    if(kind!="server"){Check(File.ReadAllText(options)==initial,"menu/save preserve Buddy preference bytes");}
+    else{
+     Check(File.ReadAllText(options).StartsWith(initial,StringComparison.Ordinal)&&File.ReadAllLines(options).Count(v=>v=="tickbox|ZombieBuddy|autoFixModOrder|false")==1,"server Buddy preference survives ResetLua without rewriting unrelated bytes or duplicating rows");
+     if(!consumed)Put(Path.Combine(scope,workshop),"ORANGE_WORKSHOP_1\n"+fields[1]+"\n127.0.0.1:16261\n1\n123\nEND\n");
+     Put(Path.Combine(lua,workshop),"ORANGE_WORKSHOP_1\n"+new string('b',32)+"\n127.0.0.1:16261\n1\n999\nEND\n");
+    }
+    Put(Path.Combine(scope,status),"connection-failed\n");
+    Check(Json.Serialize(LaunchProfiles.State(f.Engine)).Contains("服务器连接失败"),"C# observes the deployed bridge status");
+   }finally{LaunchProfiles.Recover(f.Engine,true);}
+   Check(!File.Exists(Path.Combine(scope,req))&&!File.Exists(Path.Combine(lua,req))&&File.ReadAllText(Path.Combine(other,req))=="keep other mod","recovery retires credentials only within the active cache");
+  }
+  var catalog=Json.Deserialize<ServerWorkshopManifest>(File.ReadAllText(Directory.GetFiles(Path.Combine(f.Data,"server-workshop")).Single()));
+  Check(catalog.ids.SequenceEqual(new[]{"123"}),"scoped required-workshop receipt reaches the catalog");
+  LaunchProfiles.Stage(f.Engine,new ProfileLaunchRequest{Kind="normal"});
+  var record=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(LaunchProfiles.Journal(f.Engine)));
+  record.CreatedUtc=DateTime.UtcNow.AddMinutes(-11).ToString("o");Put(LaunchProfiles.Journal(f.Engine),Json.Serialize(record));
+  LaunchProfiles.ExpireRequest(f.Engine,record.Nonce);Check(!File.Exists(Path.Combine(scope,req))&&File.ReadAllText(Path.Combine(scope,status)).Trim()=="expired-or-invalid-request","TTL retires abandoned scoped request and reports its outcome");
+  LaunchProfiles.Recover(f.Engine,true);
+  LaunchProfiles.Stage(f.Engine,new ProfileLaunchRequest{Kind="normal"});
+  record=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(LaunchProfiles.Journal(f.Engine)));
+  record.CreatedUtc=DateTime.UtcNow.AddMinutes(-11).ToString("o");Put(LaunchProfiles.Journal(f.Engine),Json.Serialize(record));
+  string foreign=File.ReadAllText(Path.Combine(scope,req)).Replace(record.Nonce,new string('a',32));
+  Put(Path.Combine(scope,req),foreign);Put(Path.Combine(scope,status),"submitted-server\n");
+  LaunchProfiles.ExpireRequest(f.Engine,record.Nonce);
+  Check(File.ReadAllText(Path.Combine(scope,req))==foreign&&File.ReadAllText(Path.Combine(scope,status)).Trim()=="submitted-server","an expired watcher cannot relabel another nonce's current status");
+  LaunchProfiles.Recover(f.Engine,true);File.Delete(Path.Combine(scope,req));
+  var otherGame=new Fixture(Path.Combine(root,"另一个版本"),false);
+  var sharing=new Engine(otherGame.Game,f.User,f.Data,true,null,_=>new System.Diagnostics.Process[0]);
+  LaunchProfiles.Stage(f.Engine,new ProfileLaunchRequest{Kind="normal"});
+  Put(Path.Combine(scope,req),"");
+  bool sharingRejected=false;
+  try{LaunchProfiles.Stage(sharing,new ProfileLaunchRequest{Kind="normal"});}catch(IOException){sharingRejected=true;}
+  try{Check(sharingRejected&&!LaunchProfiles.Pending(sharing)&&LaunchProfiles.Pending(f.Engine),"consumed request still belongs to the other active game using this same cache");}
+  finally{if(LaunchProfiles.Pending(sharing))LaunchProfiles.Recover(sharing,true);LaunchProfiles.Recover(f.Engine,true);}
+  LaunchProfiles.Stage(f.Engine,new ProfileLaunchRequest{Kind="normal"});
+  var abandoned=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(LaunchProfiles.Journal(f.Engine)));
+  abandoned.State="launched";abandoned.CreatedUtc=DateTime.UtcNow.AddHours(-1).ToString("o");
+  using(var client=System.Diagnostics.Process.GetCurrentProcess()){
+   abandoned.Pid=client.Id;abandoned.Birth=client.StartTime.ToUniversalTime().Ticks;
+   Put(LaunchProfiles.Journal(f.Engine),Json.Serialize(abandoned));File.Delete(Path.Combine(scope,req));
+   bool blocked=false;try{LaunchProfiles.Stage(sharing,new ProfileLaunchRequest{Kind="normal"});}catch(IOException){blocked=true;}
+   Check(blocked&&!LaunchProfiles.Pending(sharing),"a matching live process and start time retain the shared cache beyond the preparation timeout");
+  }
+  abandoned.Birth--;
+  Put(LaunchProfiles.Journal(f.Engine),Json.Serialize(abandoned));File.Delete(Path.Combine(scope,req));
+  LaunchProfiles.Stage(sharing,new ProfileLaunchRequest{Kind="normal"});
+  try{
+   string fresh=File.ReadAllText(Path.Combine(lua,req));Check(LaunchProfiles.Pending(f.Engine),"starting another game leaves a stale journal available for its own recovery");
+   LaunchProfiles.Recover(f.Engine,true);
+   Check(LaunchProfiles.Pending(sharing)&&File.ReadAllText(Path.Combine(lua,req))==fresh,"recovering the abandoned launch preserves the other game's fresh request");
+  }finally{LaunchProfiles.Recover(sharing,true);}
+  byte[] bomOnlyFalse=new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes("tickbox|ZombieBuddy|autoFixModOrder|false")).ToArray();
+  File.WriteAllBytes(options,bomOnlyFalse);LaunchProfiles.Stage(f.Engine,Request("follow-server"));MarkProcessStarted(f.Engine);
+  try{Check(File.ReadAllBytes(options).Length>bomOnlyFalse.Length&&File.ReadAllBytes(options).Take(bomOnlyFalse.Length).SequenceEqual(bomOnlyFalse),"a BOM-prefixed unrecognized first row receives a separate effective Buddy override");}finally{LaunchProfiles.Recover(f.Engine,true);}
+  byte[] foreignEncoding=Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("tickbox|Other|flag|true")).ToArray();
+  File.WriteAllBytes(options,foreignEncoding);LaunchProfiles.Stage(f.Engine,Request("follow-server"));MarkProcessStarted(f.Engine);
+  try{Check(File.ReadAllBytes(options).SequenceEqual(foreignEncoding),"unsupported player option encoding remains byte-for-byte intact and allows connection");}finally{LaunchProfiles.Recover(f.Engine,true);}
+  File.WriteAllText(options,initial,new UTF8Encoding(false));using(var locked=new FileStream(options,FileMode.Open,FileAccess.Read,FileShare.Read)){
+   LaunchProfiles.Stage(f.Engine,Request("follow-server"));MarkProcessStarted(f.Engine);LaunchProfiles.Recover(f.Engine,true);
+  }
+  Check(File.ReadAllText(options)==initial,"a locked option file never blocks connection or loses original bytes");
+  var cancelled=new System.Threading.CancellationTokenSource();cancelled.Cancel();var aborted=Request("follow-server");aborted.Cancellation=cancelled.Token;
+  try{LaunchProfiles.Stage(f.Engine,aborted);throw new Exception("cancelled stage continued");}catch(OperationCanceledException){}
+  Check(!LaunchProfiles.Pending(f.Engine)&&!File.Exists(Path.Combine(scope,req)),"cancel leaves no request or journal");
+ }
  static void Stage(string root,bool owned,string mode){var f=new Fixture(root,owned);byte[] original=File.ReadAllBytes(f.Engine.Mods),config=File.ReadAllBytes(f.Engine.Config);LaunchProfiles.Stage(f.Engine,Request(mode));try{var s=f.Engine.LiveSession;Check(s!=null,"actual "+(owned?"owned":"Steam")+" server stage uses a temporary runtime");Check(Rows(s.Manifest,"server-components").Single()[0]==mode,"mode reaches the hash-bound runtime manifest");Check(s.VmArguments.Any(x=>x.Contains("policy=prompt"))&&!s.VmArguments.Any(x=>x.Contains("deny-new")||x.Contains("allow-all")),"server Buddy uses its native prompt policy");var selected=Rows(s.Manifest,"selected").Select(x=>x[0]).ToArray();Check(!selected.Contains("PlainSingleplayer")&&(mode=="follow-server"?!selected.Contains("CustomClient"):selected.Contains("CustomClient")),"server selection excludes unrelated ordinary Lua and honors all component mode");Check(original.SequenceEqual(File.ReadAllBytes(f.Engine.Mods))&&config.SequenceEqual(File.ReadAllBytes(f.Engine.Config)),"stage preserves current default and launch JSON bytes");var args=LaunchProfiles.BuildStartInfo(f.Engine).Arguments;Check(args.Contains("ozl.live.manifest")&&!args.Contains("policy=deny-new"),"production process command uses temporary server agent and prompt");}finally{LaunchProfiles.Recover(f.Engine,true);}Check(!LaunchProfiles.Pending(f.Engine)&&original.SequenceEqual(File.ReadAllBytes(f.Engine.Mods))&&config.SequenceEqual(File.ReadAllBytes(f.Engine.Config)),"server recovery clears its own files and preserves original settings");}
  static void Attempt(string root){var f=new Fixture(root,true);using(var c=new ModernController(f.Game,f.User,f.Data,true)){var begin=Json.Deserialize<Dictionary<string,object>>(Json.Serialize(c.Execute("startupBegin",P("targetKind","server","targetId","server-choice","serverComponents","force-local"))));string id=(string)begin["startupId"];bool rejected=false;try{c.Execute("profileLaunch",P("startupId",id,"kind","server","id","server-choice","serverComponents","follow-server"));}catch(Exception error){rejected=error.Message.Contains("不一致");}Check(rejected,"native startup reservation rejects changing the captured server mode");try{c.Execute("profileLaunch",P("startupId",id,"kind","server","id","server-choice","serverComponents","force-local"));throw new Exception("actual game entry was allowed in test");}catch(Exception error){Check(error.Message.Contains("测试模式禁止真实游戏"),"same captured mode reaches actual production profile preflight and stops only at test launch boundary");}}var request=Request("force-local");var cancel=new CancellationTokenSource();request.Cancellation=cancel.Token;request.ValidateBeforeStage=()=>cancel.Cancel();bool cancelled=false;try{LaunchProfiles.Stage(f.Engine,request);}catch(OperationCanceledException){cancelled=true;}Check(cancelled&&!LaunchProfiles.Pending(f.Engine)&&!File.Exists(Path.Combine(f.User,"Lua/OrangeLauncherSession.request.txt")),"actual cancellation after staging removes the temporary session before any connection request is published");string runtime=Path.Combine(f.Data,"server-sessions",LaunchProfiles.Key(f.Engine));Check(!Directory.Exists(runtime)||!Directory.Exists(Path.Combine(runtime,"runtime"))||!Directory.EnumerateDirectories(Path.Combine(runtime,"runtime")).Any(),"cancelled server preparation releases all temporary runtime files");}
  static void ActiveOwnedFiles(string root){var f=new Fixture(root,true);new OwnedSupportInstallations(f.Components).Enable("ZombieBuddy",f.Buddy,CancellationToken.None);string installed=f.Components.Installations(CancellationToken.None).Single(row=>row.Id=="ZombieBuddy").SourceRoot;LaunchProfiles.Stage(f.Engine,Request("force-local"));try{using(var c=new ModernController(f.Game,f.User,f.Data,true)){bool blocked=false;try{c.Execute("configurationRequest",P("id","launcher","action","componentsAction","payload",P("component","buddy","operation","uninstall","confirmed",true)));}catch(IOException error){blocked=error.Message.Contains("启动会话");}Check(blocked&&File.Exists(Path.Combine(installed,"libs/ZombieBuddy.jar")),"owned server session protects actual managed source files from uninstall while in use");c.Execute("configurationRequest",P("id","launcher","action","componentsAction","payload",P("component","buddy","operation","disable","confirmed",true)));Check(File.Exists(Path.Combine(installed,"libs/ZombieBuddy.jar"))&&!f.Components.Installations(CancellationToken.None).Single().Enabled,"owned server session still permits selection-only disable and preserves runtime files");var read=Json.Deserialize<Dictionary<string,object>>(Json.Serialize(c.Execute("configurationRequest",P("id","launcher","action","status","payload",P()))));Check(read.ContainsKey("data"),"active owned server session does not lock unrelated read-only status");var profiles=new LaunchConfigurationProfiles(f.Data,f.Game,f.User);var other=profiles.Create("other support owner",profiles.Resolve("launcher").VersionId,new string[0]);var service=new LauncherComponents(other.Context,new Version(42,21));string otherCopy=new OwnedSupportInstallations(service).Enable("ZombieBuddy",f.Buddy,CancellationToken.None);c.Execute("configurationRequest",P("id",other.Id,"action","componentsAction","payload",P("component","buddy","operation","uninstall","confirmed",true)));Check(!Directory.Exists(otherCopy)&&File.Exists(Path.Combine(installed,"libs/ZombieBuddy.jar")),"another configuration can uninstall its own copy during the active server session");}}finally{LaunchProfiles.Recover(f.Engine,true);}}
@@ -20,7 +134,42 @@ namespace PZ3D {static class ServerSessionNative {
  static void Presentation(string root){var f=new Fixture(root,true);GameStartupComponent.SetEnabled(f.Engine,true);LaunchProfiles.Stage(f.Engine,Request("follow-server"));try{var session=f.Engine.LiveSession;Check(session.VmArguments.Count(arg=>arg.StartsWith("-javaagent:")&&arg.EndsWith("OrangeStartup.jar"))==1&&File.Exists(Path.Combine(session.Directory,"startup/session.properties")),"server preserves the enabled loading presentation with exactly one temporary session copy");var args=LaunchProfiles.BuildStartInfo(f.Engine).Arguments;Check(args.IndexOf("OrangeLive.jar",StringComparison.Ordinal)<args.IndexOf("OrangeStartup.jar",StringComparison.Ordinal),"mandatory Live transformer precedes optional presentation agent");var record=LaunchProfiles.ServerSession(f.Engine,File.ReadAllLines(Path.Combine(f.User,"Lua/OrangeLauncherSession.request.txt"))[1]);var launch=new GameStartupLaunch{SessionId=record.Nonce,GamePath=f.Game,UserPath=f.User,DataPath=f.Data,StartedUtc=DateTime.UtcNow};Check(GameStartupComponent.WriteIssues(launch,new GameStartupSnapshot{SessionId=record.Nonce}),"production startup observer writes its server-session issue channel");}finally{LaunchProfiles.Recover(f.Engine,true);}}
  static void PendingJava(string root){var f=new Fixture(root,true);bool preflightCancelled=false;try{LaunchPreflight.CheckLaunch(f.Engine,false,false,"server",null,true,"force-local",new CancellationToken(true));}catch(OperationCanceledException){preflightCancelled=true;}Check(preflightCancelled,"server preflight honors cancellation as cancellation rather than an unrelated launch error");string mod=Path.Combine(f.User,"mods/CustomClient/42");Put(Path.Combine(mod,"mod.info"),"id=CustomClient\nrequire=ZombieBuddy\njavaJarFile=payload.jar\njavaPkgName=fixture.client\n");using(var zip=System.IO.Compression.ZipFile.Open(Path.Combine(mod,"payload.jar"),System.IO.Compression.ZipArchiveMode.Create))using(var writer=new StreamWriter(zip.CreateEntry("fixture/client/Marker.class").Open()))writer.Write("isolated sentinel");foreach(string mode in new[]{"follow-server","force-local"}){var report=LaunchPreflight.CheckLaunch(f.Engine,false,false,"server",null,true,mode);Check(report.canLaunch,"pending local Java does not preempt native Buddy server approval in "+mode);LaunchProfiles.Stage(f.Engine,Request(mode));try{Check(Rows(f.Engine.LiveSession.Manifest,"jar").Length==0,"server manifest has no startup-fixed Java allowlist");string config=File.ReadAllText(Path.Combine(f.Engine.LiveSession.Directory,"buddy/config.json"));Check(config.Contains("\"preload_mods\":{}")&&config.Contains("\"trusted_authors\":[]"),"server session does not preload Java or trust authors before native approval");}finally{LaunchProfiles.Recover(f.Engine,true);}}var normal=LaunchPreflight.CheckLaunch(f.Engine,false,false,"normal",null,true);Check(!normal.canLaunch,"single-player still requires its exact current Java approval");}
  static void NamedVanilla(string root){var f=new Fixture(root,true);var profiles=new LaunchConfigurationProfiles(f.Data,f.Game,f.User);var named=profiles.Create("server named",profiles.Resolve("launcher").VersionId,new[]{"PlainSingleplayer","CustomClient"});var namedEngine=new Engine(named.Context.Game,named.Context.User,f.Data,true,null,_=>new System.Diagnostics.Process[0]);namedEngine.BindConfiguration(named);namedEngine.OwnedComponents().Select(f.Buddy,"ZombieBuddy",true,CancellationToken.None);byte[] current=File.ReadAllBytes(f.Engine.Mods);LaunchProfiles.Stage(namedEngine,Request("force-local"));try{Check(Rows(namedEngine.LiveSession.Manifest,"selected").Any(row=>row[0]=="CustomClient"),"named configuration retains its own custom Buddy-dependent component");Check(SaveProfiles.DefaultMods(File.ReadAllBytes(Path.Combine(namedEngine.LiveSession.Directory,"mods/default.txt"))).SequenceEqual(new[]{"OrangeLauncherSession"}),"menu defaults defer every local component until actual server load");Check(current.SequenceEqual(File.ReadAllBytes(f.Engine.Mods)),"named server preparation does not alter builtin membership");}finally{LaunchProfiles.Recover(namedEngine,true);}var vanilla=new Engine(f.Game,f.User,f.Data,true,null,_=>new System.Diagnostics.Process[0]);vanilla.BindConfiguration(profiles.Resolve("vanilla"));var report=LaunchPreflight.CheckLaunch(vanilla,false,false,"server",null,true,"force-local");Check(report.canLaunch&&report.items.SelectMany(item=>item.details).Any(text=>text.Contains("Buddy")),"vanilla server preflight stays available and honestly warns no Java loader");LaunchProfiles.Stage(vanilla,Request("force-local"));try{Check(!vanilla.LiveSession.VmArguments.Any(arg=>arg.Contains("policy="))&&!Rows(vanilla.LiveSession.Manifest,"selected").Any(row=>row[0]!="OrangeLauncherSession"),"vanilla keeps zero optional local components while allowing native server discovery");}finally{LaunchProfiles.Recover(vanilla,true);}}
- static void Frozen(string root){var f=new Fixture(root,true);Put(Path.Combine(f.User,"Saves/Sandbox/Test/mods.txt"),"mods\n{\n mod = PlainSingleplayer,\n mod = CustomClient,\n}\nmaps\n{\n}\n");var service=new SaveEnvironments(f.Engine);var plan=service.Preview("Sandbox/Test");Check(plan.ready,"actual snapshot plan with a client component is ready");var saved=service.Create("Sandbox/Test",Path.Combine(root,"中文快照"),"server overlay",plan.stamp,CancellationToken.None,null,row=>SaveEnvironmentRuntime.Prepare(f.Engine,row));var engine=new Engine(saved.GamePath,saved.UserPath,f.Data,true,null,_=>new System.Diagnostics.Process[0]);engine.BindConfiguration(new LaunchConfigurationResolution{Id="snapshot:"+saved.Id,Kind="frozen",Available=true,Snapshot=saved});string properties=Path.Combine(saved.GamePath,"OrangeLauncherRuntime/environment/environment.properties");var original=new Dictionary<string,byte[]>();foreach(string file in new[]{engine.Mods,engine.Config,properties,saved.ManifestPath,Path.Combine(saved.RootPath,"runtime/mods/loaded.txt")}.Where(File.Exists))original[file]=File.ReadAllBytes(file);foreach(string mode in new[]{"follow-server","force-local"}){var report=LaunchPreflight.CheckLaunch(engine,false,false,"server",null,true,mode);Check(report.canLaunch,"explicit snapshot server preflight uses connection semantics: "+Json.Serialize(report));LaunchProfiles.Stage(engine,Request(mode));try{Check(original.All(pair=>pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),"snapshot server stage preserves frozen original files and execution rules");var selected=Rows(engine.LiveSession.Manifest,"selected");Check(selected.All(row=>row[0]!="PlainSingleplayer")&&(mode=="follow-server"?!selected.Any(row=>row[0]=="CustomClient"):selected.Any(row=>row[0]=="CustomClient"&&row[1].StartsWith(saved.RootPath))),"snapshot force uses copied client roots only; follow excludes them");string args=LaunchProfiles.BuildStartInfo(engine).Arguments;Check(args.Contains("policy=prompt")&&!args.Contains("OrangeEnvironment.jar")&&!args.Contains("-Dozl.environment="),"snapshot server process uses temporary Live approval without frozen static gate");}finally{LaunchProfiles.Recover(engine,true);}Check(original.All(pair=>pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),"snapshot recovery preserves frozen original bytes");}SaveEnvironmentRuntime.ValidateOwnedRuntime(engine);Check(true,"snapshot remains valid for strict original single-player runtime after both server modes");}
+ static void Frozen(string root,bool scoped){
+  var f=new Fixture(root,true);
+  if(scoped)InstallScopedVersion(f.Game);
+  Put(Path.Combine(f.User,"Saves/Sandbox/Test/mods.txt"),"mods\n{\n mod = PlainSingleplayer,\n mod = CustomClient,\n}\nmaps\n{\n}\n");
+  var service=new SaveEnvironments(f.Engine);var plan=service.Preview("Sandbox/Test");
+  Check(plan.ready&&(!scoped||plan.gameVersion=="42.23.0-RC2"),"actual snapshot plan retains its game version and selected component");
+  var saved=service.Create("Sandbox/Test",Path.Combine(root,"中文快照"),"server overlay",plan.stamp,CancellationToken.None,null,row=>SaveEnvironmentRuntime.Prepare(f.Engine,row));
+  var engine=new Engine(saved.GamePath,saved.UserPath,f.Data,true,null,_=>new System.Diagnostics.Process[0]);
+  engine.BindConfiguration(new LaunchConfigurationResolution{Id="snapshot:"+saved.Id,Kind="frozen",Available=true,Snapshot=saved});
+  string properties=Path.Combine(saved.GamePath,"OrangeLauncherRuntime/environment/environment.properties");
+  string requestPath=Path.Combine(saved.UserPath,"mod_storage","orangelaunchersession","OrangeLauncherSession.request.txt");
+  var original=new Dictionary<string,byte[]>();
+  foreach(string file in new[]{engine.Mods,engine.Config,properties,saved.ManifestPath,Path.Combine(saved.RootPath,"runtime/mods/loaded.txt")}.Where(File.Exists))original[file]=File.ReadAllBytes(file);
+  foreach(string mode in new[]{"follow-server","force-local"}){
+   var report=LaunchPreflight.CheckLaunch(engine,false,false,"server",null,true,mode);
+   Check(report.canLaunch,"explicit snapshot server preflight uses connection semantics: "+Json.Serialize(report));
+   LaunchProfiles.Stage(engine,Request(mode));
+   try{
+    Check(original.All(pair=>pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),"snapshot server stage preserves frozen original files and execution rules");
+    var selected=Rows(engine.LiveSession.Manifest,"selected");
+    Check(selected.All(row=>row[0]!="PlainSingleplayer")&&(mode=="follow-server"?!selected.Any(row=>row[0]=="CustomClient"):selected.Any(row=>row[0]=="CustomClient"&&row[1].StartsWith(saved.RootPath))),"snapshot force uses copied client roots only; follow excludes them");
+    string args=LaunchProfiles.BuildStartInfo(engine).Arguments;
+    Check(args.Contains("policy=prompt")&&!args.Contains("OrangeEnvironment.jar")&&!args.Contains("-Dozl.environment="),"snapshot server process uses temporary Live approval without frozen static gate");
+    if(scoped)Check(args.Contains("-cachedir="+saved.UserPath)&&File.ReadAllLines(requestPath)[3]=="server","RC2 frozen server and published request use the same cache");
+   }finally{LaunchProfiles.Recover(engine,true);}
+   Check(original.All(pair=>pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),"snapshot recovery preserves frozen original bytes");
+  }
+  if(scoped)foreach(string kind in new[]{"normal","save"}){
+   LaunchProfiles.Stage(engine,new ProfileLaunchRequest{Kind=kind,Mode=kind=="save"?"Sandbox":null,Save=kind=="save"?"Test":null});
+   try{Check(File.ReadAllLines(requestPath)[3]==kind&&LaunchProfiles.BuildStartInfo(engine).Arguments.Contains("-cachedir="+saved.UserPath),"RC2 "+kind+" snapshot request reaches its configured cache");}
+   finally{LaunchProfiles.Recover(engine,true);}
+   Check(!File.Exists(requestPath)&&original.All(pair=>pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),"RC2 snapshot recovery restores original files after "+kind);
+  }
+  SaveEnvironmentRuntime.ValidateOwnedRuntime(engine);
+  Check(true,"snapshot remains valid for strict original single-player runtime after both server modes");
+ }
  static void UpgradeRecovery(string root){foreach(bool owned in new[]{true,false}){
   var f=new Fixture(Path.Combine(root,owned?"owned":"steam"),owned);byte[] original=File.ReadAllBytes(f.Engine.Mods),config=File.ReadAllBytes(f.Engine.Config);
   LaunchProfiles.Stage(f.Engine,Request("follow-server"));var record=Json.Deserialize<ProfileSessionRecord>(File.ReadAllText(LaunchProfiles.Journal(f.Engine)));string session=record.SessionDirectory;
@@ -76,5 +225,5 @@ namespace PZ3D {static class ServerSessionNative {
    }
   }
  }
- [STAThread] public static int Main(string[] args){LauncherRuntime.Initialize();try{if(args.Length>1){if(args[1]=="upgrade")UpgradeRecovery(args[0]);else if(args[1]=="ui")NativeUi(args[0]);else InvalidStartup(args[0]);return 0;}UpgradeRecovery(Path.Combine(args[0],"upgrade"));InvalidStartup(Path.Combine(args[0],"invalid"));BadThenGood(Path.Combine(args[0],"bad-then-good"));Contract();foreach(bool own in new[]{true,false})foreach(string mode in new[]{"follow-server","force-local"})Stage(Path.Combine(args[0],(own?"owned-":"steam-")+mode),own,mode);ActiveOwnedFiles(Path.Combine(args[0],"active-owned-files"));CaptureRevision(Path.Combine(args[0],"capture-revision"));RuntimeProperties(Path.Combine(args[0],"runtime-properties"));SortWarning(Path.Combine(args[0],"sort-warning"));LegacyServer(Path.Combine(args[0],"b41"));LegacyComponents(Path.Combine(args[0],"legacy-components"));Presentation(Path.Combine(args[0],"presentation"));Attempt(Path.Combine(args[0],"attempt"));PendingJava(Path.Combine(args[0],"pending-java"));NamedVanilla(Path.Combine(args[0],"named-vanilla"));Frozen(Path.Combine(args[0],"snapshot"));Console.WriteLine("ServerSessionNative "+checks+" assertions; isolated stage/command/files only, no game launched");return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
+ [STAThread] public static int Main(string[] args){LauncherRuntime.Initialize();try{if(args.Length>1){if(args[1]=="upgrade")UpgradeRecovery(args[0]);else if(args[1]=="ui")NativeUi(args[0]);else InvalidStartup(args[0]);return 0;}ScopedStorage(Path.Combine(args[0],"scoped"));UpgradeRecovery(Path.Combine(args[0],"upgrade"));InvalidStartup(Path.Combine(args[0],"invalid"));BadThenGood(Path.Combine(args[0],"bad-then-good"));Contract();foreach(bool own in new[]{true,false})foreach(string mode in new[]{"follow-server","force-local"})Stage(Path.Combine(args[0],(own?"owned-":"steam-")+mode),own,mode);ActiveOwnedFiles(Path.Combine(args[0],"active-owned-files"));CaptureRevision(Path.Combine(args[0],"capture-revision"));RuntimeProperties(Path.Combine(args[0],"runtime-properties"));SortWarning(Path.Combine(args[0],"sort-warning"));LegacyServer(Path.Combine(args[0],"b41"));LegacyComponents(Path.Combine(args[0],"legacy-components"));Presentation(Path.Combine(args[0],"presentation"));Attempt(Path.Combine(args[0],"attempt"));PendingJava(Path.Combine(args[0],"pending-java"));NamedVanilla(Path.Combine(args[0],"named-vanilla"));Frozen(Path.Combine(args[0],"snapshot"),false);Frozen(Path.Combine(args[0],"rc2快照"),true);Console.WriteLine("ServerSessionNative "+checks+" assertions; isolated stage/command/files only, no game launched");return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
 }}

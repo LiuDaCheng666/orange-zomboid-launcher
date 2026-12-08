@@ -12,8 +12,9 @@ namespace PZ3D {
   static string Class(Constant[] pool,int index){return Text(pool,Get(pool,index,7).A);}
   static string ModifiedUtf8(byte[] bytes){var text=new StringBuilder();for(int index=0;index<bytes.Length;){int first=bytes[index++],value;if(first>=1&&first<=127)value=first;else if(first>=192&&first<=223){if(index>=bytes.Length||(bytes[index]&192)!=128)throw new InvalidDataException();value=((first&31)<<6)|(bytes[index++]&63);if(value<128&&!(first==192&&value==0))throw new InvalidDataException();}else if(first>=224&&first<=239){if(index+1>=bytes.Length||(bytes[index]&192)!=128||(bytes[index+1]&192)!=128)throw new InvalidDataException();value=((first&15)<<12)|((bytes[index]&63)<<6)|(bytes[index+1]&63);index+=2;if(value<2048)throw new InvalidDataException();}else throw new InvalidDataException();text.Append((char)value);}return text.ToString();}
   static bool Member(Constant[] pool,int index,int tag,string owner,string name,string descriptor){var member=Get(pool,index,tag);var type=Get(pool,member.B,12);return Class(pool,member.A)==owner&&Text(pool,type.A)==name&&Text(pool,type.B)==descriptor;}
-  public static Version Read(string game){try{string file=Path.Combine(Path.GetFullPath(game),"projectzomboid.jar");LauncherMaintenance.NoReparse(file);if(!File.Exists(file))return null;using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)){ZipArchiveEntry found=null;foreach(var entry in archive.Entries){if(entry.FullName!="zombie/core/Core.class")continue;if(found!=null)return null;found=entry;}if(found==null||found.Length<10||found.Length>Maximum)return null;using(var input=found.Open()){var bytes=new byte[(int)found.Length];int offset=0,count;while(offset<bytes.Length&&(count=input.Read(bytes,offset,bytes.Length-offset))>0)offset+=count;if(offset!=bytes.Length||input.ReadByte()!=-1)return null;return Parse(bytes);}}}catch{return null;}}
-  static Version Parse(byte[] bytes){var r=new Reader(bytes);if(r.U2()!=0xcafe||r.U2()!=0xbabe)throw new InvalidDataException();r.U2();int major=r.U2();if(major<45||major>70)throw new InvalidDataException();int count=r.U2();if(count<2)throw new InvalidDataException();var pool=new Constant[count];for(int index=1;index<count;index++){var c=new Constant{Tag=r.U1()};pool[index]=c;switch(c.Tag){case 1:c.Text=ModifiedUtf8(r.Take(r.U2()));break;case 3:c.Number=unchecked((int)(((uint)r.U2()<<16)|(uint)r.U2()));break;case 4:r.Skip(4);break;case 5:case 6:r.Skip(8);if(++index>=count)throw new InvalidDataException();break;case 7:case 8:case 16:case 19:case 20:c.A=r.U2();break;case 9:case 10:case 11:case 12:case 17:case 18:c.A=r.U2();c.B=r.U2();break;case 15:c.A=r.U1();c.B=r.U2();break;default:throw new InvalidDataException();}}
+  public static Version Read(string game){string suffix;return ReadWithSuffix(game,out suffix);}
+  internal static Version ReadWithSuffix(string game,out string suffix){suffix="";try{string file=Path.Combine(Path.GetFullPath(game),"projectzomboid.jar");LauncherMaintenance.NoReparse(file);if(!File.Exists(file))return null;using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)){ZipArchiveEntry found=null;foreach(var entry in archive.Entries){if(entry.FullName!="zombie/core/Core.class")continue;if(found!=null)return null;found=entry;}if(found==null||found.Length<10||found.Length>Maximum)return null;using(var input=found.Open()){var bytes=new byte[(int)found.Length];int offset=0,count;while(offset<bytes.Length&&(count=input.Read(bytes,offset,bytes.Length-offset))>0)offset+=count;if(offset!=bytes.Length||input.ReadByte()!=-1)return null;return Parse(bytes,out suffix);}}}catch{return null;}}
+  static Version Parse(byte[] bytes,out string suffix){suffix="";var r=new Reader(bytes);if(r.U2()!=0xcafe||r.U2()!=0xbabe)throw new InvalidDataException();r.U2();int major=r.U2();if(major<45||major>70)throw new InvalidDataException();int count=r.U2();if(count<2)throw new InvalidDataException();var pool=new Constant[count];for(int index=1;index<count;index++){var c=new Constant{Tag=r.U1()};pool[index]=c;switch(c.Tag){case 1:c.Text=ModifiedUtf8(r.Take(r.U2()));break;case 3:c.Number=unchecked((int)(((uint)r.U2()<<16)|(uint)r.U2()));break;case 4:r.Skip(4);break;case 5:case 6:r.Skip(8);if(++index>=count)throw new InvalidDataException();break;case 7:case 8:case 16:case 19:case 20:c.A=r.U2();break;case 9:case 10:case 11:case 12:case 17:case 18:c.A=r.U2();c.B=r.U2();break;case 15:c.A=r.U1();c.B=r.U2();break;default:throw new InvalidDataException();}}
    foreach(var c in pool){if(c==null)continue;switch(c.Tag){case 7:case 8:case 16:case 19:case 20:Text(pool,c.A);break;case 9:case 10:case 11:Class(pool,c.A);Get(pool,c.B,12);break;case 12:Text(pool,c.A);Text(pool,c.B);break;case 17:case 18:Get(pool,c.B,12);break;case 15:if(c.A<1||c.A>9||c.B<=0||c.B>=pool.Length||pool[c.B]==null||pool[c.B].Tag<9||pool[c.B].Tag>11)throw new InvalidDataException();break;}}
    r.U2();if(Class(pool,r.U2())!="zombie/core/Core")throw new InvalidDataException();int superclass=r.U2();if(superclass!=0)Class(pool,superclass);int interfaces=r.U2();for(int index=0;index<interfaces;index++)Class(pool,r.U2());int fields=r.U2();for(int index=0;index<fields;index++)SkipMember(r,pool);
    int methods=r.U2();Version result=null;bool appendBuild=false;byte[] buildBody=null;
@@ -21,7 +22,7 @@ namespace PZ3D {
     int access=r.U2();string name=Text(pool,r.U2()),descriptor=Text(pool,r.U2());int attributes=r.U2();
     for(int item=0;item<attributes;item++){
      string attribute=Text(pool,r.U2());int length=r.U4();byte[] body=r.Take(length);
-     if(name=="<clinit>"&&descriptor=="()V"&&(access&8)!=0&&attribute=="Code"){if(result!=null)throw new InvalidDataException();result=Code(body,pool,out appendBuild);}
+     if(name=="<clinit>"&&descriptor=="()V"&&(access&8)!=0&&attribute=="Code"){if(result!=null)throw new InvalidDataException();result=Code(body,pool,out appendBuild,out suffix);}
      if(name=="getGameAndBuildVersion"&&descriptor=="()Ljava/lang/String;"&&(access&8)==0&&attribute=="Code"){if(buildBody!=null)throw new InvalidDataException();buildBody=body;}
     }
    }
@@ -51,6 +52,36 @@ namespace PZ3D {
   static int Signed4(Reader r){return unchecked((int)(((uint)r.U2()<<16)|(uint)r.U2()));}
   static bool Integer(byte[] code,int offset,Constant[] pool,out int value){int op=code[offset];value=0;if(op>=2&&op<=8){value=op-3;return true;}if(op==16){value=(sbyte)code[offset+1];return true;}if(op==17){value=(short)Operand(code,offset+1);return true;}if(op==18||op==19){int index=op==18?code[offset+1]:Operand(code,offset+1);if(index<=0||index>=pool.Length||pool[index]==null)throw new InvalidDataException();if(pool[index].Tag==3){value=pool[index].Number;return true;}}return false;}
   static byte[] CodeBytes(byte[] body,Constant[] pool){var r=new Reader(body);r.U2();r.U2();int length=r.U4();if(length==0||length>65535)throw new InvalidDataException();byte[] code=r.Take(length);int handlers=r.U2();for(int index=0;index<handlers;index++){int start=r.U2(),end=r.U2(),handler=r.U2(),type=r.U2();if(start>=end||end>length||handler>=length)throw new InvalidDataException();if(type!=0)Get(pool,type,7);}SkipAttributes(r,pool);if(r.Position!=r.Length)throw new InvalidDataException();return code;}
-  static Version Code(byte[] body,Constant[] pool,out bool appendable){appendable=false;byte[] code=CodeBytes(body,pool);var positions=new System.Collections.Generic.List<int>();for(int offset=0;offset<code.Length;offset=Next(code,offset))positions.Add(offset);Version result=null;for(int index=0;index+6<positions.Count;index++){int a=positions[index],b=positions[index+1],c=positions[index+2],d=positions[index+3],e=positions[index+4],f=positions[index+5],g=positions[index+6];if(code[a]!=187||Class(pool,Operand(code,a+1))!="zombie/core/GameVersion"||code[b]!=89)continue;int major,minor;if(!Integer(code,c,pool,out major)||!Integer(code,d,pool,out minor)||major<0||major>65535||minor<0||minor>65535)continue;if(code[e]!=18&&code[e]!=19)continue;int suffix=code[e]==18?code[e+1]:Operand(code,e+1);string patch=Text(pool,Get(pool,suffix,8).A);if(code[f]!=183||!Member(pool,Operand(code,f+1),10,"zombie/core/GameVersion","<init>","(IILjava/lang/String;)V"))continue;if(code[g]!=179||!Member(pool,Operand(code,g+1),9,"zombie/core/Core","gameVersion","Lzombie/core/GameVersion;"))continue;if(result!=null)return null;int revision=0;bool numeric=System.Text.RegularExpressions.Regex.IsMatch(patch??"",@"^\.[0-9]{1,5}$")&&int.TryParse(patch.Substring(1),out revision)&&revision<=65535;appendable=patch==""||numeric;result=numeric?new Version(major,minor,revision):new Version(major,minor);}return result;}
+  static Version Code(byte[] body,Constant[] pool,out bool appendable,out string suffix){
+   appendable=false;suffix="";
+   byte[] code=CodeBytes(body,pool);var instructions=new System.Collections.Generic.List<int>();
+   for(int offset=0;offset<code.Length;offset=Next(code,offset))instructions.Add(offset);
+   Version result=null;
+   for(int i=0;i+6<instructions.Count;i++){
+    int allocation=instructions[i];
+    if(code[allocation]!=187||Class(pool,Operand(code,allocation+1))!="zombie/core/GameVersion"||code[instructions[i+1]]!=89)continue;
+    int major,minor,patch;
+    if(!Integer(code,instructions[i+2],pool,out major)||!Integer(code,instructions[i+3],pool,out minor)||major<0||major>65535||minor<0||minor>65535)continue;
+    int labelIndex=i+4;bool typedPatch=Integer(code,instructions[labelIndex],pool,out patch);
+    if(typedPatch)labelIndex++;
+    if(labelIndex+2>=instructions.Count)continue;
+    int label=instructions[labelIndex],construct=instructions[labelIndex+1],store=instructions[labelIndex+2];
+    if(code[label]!=18&&code[label]!=19)continue;
+    string descriptor=typedPatch?"(IIILjava/lang/String;)V":"(IILjava/lang/String;)V";
+    if(code[construct]!=183||!Member(pool,Operand(code,construct+1),10,"zombie/core/GameVersion","<init>",descriptor))continue;
+    if(code[store]!=179||!Member(pool,Operand(code,store+1),9,"zombie/core/Core","gameVersion","Lzombie/core/GameVersion;"))continue;
+    if(result!=null)return null;
+    string text=Text(pool,Get(pool,code[label]==18?code[label+1]:Operand(code,label+1),8).A);
+    if(typedPatch){
+     // 42.23 represents the numeric patch and the release label separately.
+     if(minor>999||patch<0||patch>999||!System.Text.RegularExpressions.Regex.IsMatch(text,@"\A(?:[A-Za-z_+\-][A-Za-z0-9_+.\-]*)?\z"))return null;
+     result=new Version(major,minor,patch);suffix=text;
+    }else{
+     int revision=0;bool numeric=System.Text.RegularExpressions.Regex.IsMatch(text,@"^\.[0-9]{1,5}$")&&int.TryParse(text.Substring(1),out revision)&&revision<=65535;
+     appendable=text==""||numeric;result=numeric?new Version(major,minor,revision):new Version(major,minor);
+    }
+   }
+   return result;
+  }
  }
 }

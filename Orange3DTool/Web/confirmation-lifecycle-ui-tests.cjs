@@ -8,22 +8,21 @@ const nativeClose=(page,selector)=>page.locator(selector).evaluate(dialog=>new P
 }));
 const calls=(page,action)=>page.evaluate(action=>sent.filter(message=>(message.action==='configurationRequest'?message.payload.action:message.action)===action).length,action);
 const settled=page=>page.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation=>animation.finished.catch(()=>{}))));
-async function javaFixture(page){
+async function forceFixture(page){
  await page.evaluate(()=>{
   const base=chrome.webview.postMessage;
   chrome.webview.postMessage=message=>{
    const action=message.action==='configurationRequest'?message.payload.action:message.action;
    let data;
-   if(action==='javaComponentsList')data={stamp:'lifecycle-java',rows:[{token:'lifecycle-token',name:'生命周期测试组件',modId:'fixture',enabled:true,canDisable:true,jarState:'verified',limitations:[],conflicts:[],requires:[]}],warnings:[]};
-   else if(action==='javaComponentsPreview')data={supported:true,previewStamp:'lifecycle-preview',message:'屏蔽此测试组件',warnings:[],changes:['隔离测试变更']};
-   else if(action==='javaComponentsApply')data={status:'completed',message:'测试组件已屏蔽'};
-   else if(action==='forceTakeoverPreview')data={supported:true,stamp:'lifecycle-force',requiresSteamExit:true,locations:[],unresolved:[]};
+   if(action==='forceTakeoverPreview')data={supported:true,stamp:'lifecycle-force',requiresSteamExit:true,locations:[],unresolved:[]};
    else if(action==='forceTakeoverApply')data={status:'completed',message:'隔离夹具已接管'};
    else return base(message);
    sent.push(message);queueMicrotask(()=>emitNative({id:message.id,ok:true,data:message.action==='configurationRequest'?{configurationId:message.payload.id,data}:data}));
   };
  });
- await route(page,'javaMods');await page.waitForFunction(()=>!orange.library.model.javaLoading);
+ await page.locator('#launch-configuration-select').selectOption('steam');
+ await page.waitForFunction(()=>orange.state.status?.configurationId==='steam');
+ await page.locator('[data-home-manage]').evaluateAll(rows=>rows.forEach(row=>row.open=true));
 }
 
 test('native close of save deletion releases the action without deleting; retry confirms once',async page=>{
@@ -41,10 +40,13 @@ test('native close of save deletion releases the action without deleting; retry 
  await settled(page);await page.screenshot({path:path.join(out,'save-delete-finished.png')});
 });
 
-for(const kind of ['force','java'])test(kind+' confirmation native close, Cancel and Escape release busy; Confirm executes once',async page=>{
- if(kind==='force')await page.locator('#launch-configuration-select').selectOption('steam');
- await javaFixture(page);
- const button=kind==='force'?'[data-force-takeover]':'[data-java-component-action="disable"]',dialog=kind==='force'?'#force-takeover-dialog':'.java-component-confirm',cancel=kind==='force'?'[data-force-cancel]':'[data-java-plan-cancel]',yes=kind==='force'?'[data-force-confirm]':'[data-java-plan-confirm]',action=kind==='force'?'forceTakeoverApply':'javaComponentsApply';
+for(const kind of ['force','server'])test(kind+' confirmation native close, Cancel and Escape release busy; Confirm executes once',async page=>{
+ if(kind==='force')await forceFixture(page);
+ else {
+  await route(page,'servers');
+  await page.locator('[data-server-tab="personal"]').click();
+ }
+ const button=kind==='force'?'[data-force-takeover]':'[data-profile-launch="server"]',dialog=kind==='force'?'#force-takeover-dialog':'#server-components-dialog',cancel=kind==='force'?'[data-force-cancel]':'[data-server-components-cancel]',yes=kind==='force'?'[data-force-confirm]':'[data-server-components-choice="follow-server"]',action=kind==='force'?'forceTakeoverApply':'profileLaunch';
  for(const exit of ['native','cancel','escape']){
   await page.locator(button).click();await page.locator(dialog+'[open]').waitFor();
   if(exit==='native')await nativeClose(page,dialog);
@@ -62,17 +64,18 @@ for(const kind of ['force','java'])test(kind+' confirmation native close, Cancel
 });
 
 test('the old close event cannot cancel a newly opened shared confirmation',async page=>{
- await route(page,'components');
- await page.locator('[data-components-restore]').click();await page.locator('#confirm[open]').waitFor();
+ await page.evaluate(()=>{fx.saves=[{id:'Sandbox/Test',name:'隔离测试存档',mode:'Sandbox',editable:true}];orange.state.saves=null;});
+ await route(page,'saves');
+ await page.locator('[data-save-delete="Sandbox/Test"]').click();await page.locator('#confirm[open]').waitFor();
  await page.evaluate(()=>{
   document.querySelector('#confirm-no').click();
-  window.restoreRetry=Promise.resolve().then(()=>document.querySelector('[data-components-restore]').click());
+  setTimeout(()=>document.querySelector('[data-save-delete="Sandbox/Test"]').click(),0);
  });
  await page.locator('#confirm[open]').waitFor();
  await settled(page);
  assert.equal(await page.locator('#confirm').evaluate(dialog=>dialog.open),true);
  await page.locator('#confirm-no').click();
- assert.equal(await calls(page,'componentsAction'),0);
+ assert.equal(await calls(page,'saveDelete'),0);
 });
 
 (async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});const results=[];try{

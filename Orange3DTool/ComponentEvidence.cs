@@ -1,9 +1,61 @@
 using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Net;using System.Text;using System.Text.RegularExpressions;using System.Threading;using System.Web.Script.Serialization;
 namespace PZ3D {static class ComponentEvidence {
  static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=4194304};}
+ internal sealed class FileVersion {
+  public string value="",field="",minimum="",maximum="",range="unavailable";
+ }
+ static string MetadataValue(Dictionary<string,string> metadata,string key){string value;return metadata.TryGetValue(key,out value)?value:"";}
+ internal static FileVersion ReadFileVersion(Engine engine,ulong item,string id,GameVersionInfo game,string selectedRoot,CancellationToken token){
+  var result=new FileVersion();Version current=game.number;
+  if(current==null)return result;
+  try{
+   token.ThrowIfCancellationRequested();
+   if(engine.FrozenEnvironment!=null){
+    var roots=engine.FrozenEnvironment.ModRoots.Where(r=>r.ModIds.Contains(id)).Select(r=>r.CopiedRoot).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    if(roots.Length!=1)return result;
+    selectedRoot=roots[0];
+   }else if(string.IsNullOrEmpty(selectedRoot)){
+    string local=Path.Combine(engine.User,"mods",id);if(Directory.Exists(local))selectedRoot=local;
+   }
+   var budget=new LaunchReadBudget(16777216,10000);budget.Checkpoint=(path,bytes)=>token.ThrowIfCancellationRequested();
+   string source=string.IsNullOrEmpty(selectedRoot)?InstallWorkflow.Source(engine,item,budget):Path.GetDirectoryName(Path.GetDirectoryName(selectedRoot));
+   var files=ViewpointAddons.ResolveSource(source,id,current,budget,selectedRoot,true);
+   foreach(string field in new[]{"modversion","version"}){
+    string value=MetadataValue(files.Metadata,field);
+    if(value!=""){result.value=value;result.field=field;break;}
+   }
+   if(id=="ZombieBuddy"&&result.field==""){
+    string jar=Path.Combine(files.Folder,"libs","ZombieBuddy.jar");LauncherMaintenance.NoReparse(jar);
+    if(File.Exists(jar)){string value=CoreComponents.JarVersion(jar);if(value!="未读取到版本"){result.value=value;result.field="JAR";}}
+   }
+   result.minimum=MetadataValue(files.Metadata,"versionMin");result.maximum=MetadataValue(files.Metadata,"versionMax");
+   if(result.minimum==""&&result.maximum==""){result.range="undeclared";return result;}
+   result.range="invalid";
+   if(result.minimum.Length>64||result.maximum.Length>64)return result;
+   string numeric=current.ToString();
+   bool below=result.minimum!=""&&JavaComponents.CompareVersion(numeric,result.minimum,false)<0;
+   bool above=result.maximum!=""&&JavaComponents.CompareVersion(numeric,result.maximum,true)>0;
+   if(result.minimum!=""&&result.maximum!=""&&JavaComponents.CompareVersion(result.minimum,result.maximum,true)>0)return result;
+   result.range=below||above?"outside":"within";
+  }catch(OperationCanceledException){throw;}catch(Exception){/* Missing, unreadable or ambiguous sources carry no compatibility claim. */}
+  return result;
+ }
  public static string Compare(string local,string remote){return string.IsNullOrEmpty(remote)?"unknown":string.IsNullOrEmpty(local)?"missing":local==remote?"latest":"available";}
  public static ulong[] Items(string key){if(key=="buddy")return new[]{CoreComponents.Buddy};if(key=="viewpoint")return new[]{CoreComponents.Viewpoint};if(key=="base")return InstallWorkflow.Requested(false);if(key=="models")return new[]{3810302175UL};if(key=="shoot")return new[]{ShootClient.Item};if(key=="chinese")return new[]{ChinesePatch.Item};return new[]{ViewpointAddons.Get(key).Item};}
- public static string Manifest(Engine e,ulong item){string path=Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(e.Workshop)),"appworkshop_108600.acf");try{LauncherMaintenance.NoReparse(path);if(!File.Exists(path)||new FileInfo(path).Length>4194304)return "";string text=File.ReadAllText(path);var section=Regex.Match(text,@"\""WorkshopItemsInstalled\""\s*\{(?<body>.*?)\}\s*\""WorkshopItemDetails",RegexOptions.Singleline);string body=section.Success?section.Groups["body"].Value:text;var match=Regex.Match(body,@"\"""+item+@"\""\s*\{[^}]*\""manifest\""\s*\""(\d+)\""");return match.Success?match.Groups[1].Value:"";}catch{return "";}}
+ public static string Manifest(Engine e,ulong item){
+  try{
+   if(e.FrozenEnvironment!=null)return "";
+   var source=new DirectoryInfo(InstallWorkflow.Source(e,item));var app=source.Parent;
+   if(!source.Exists||source.Name!=item.ToString()||app==null||app.Name!="108600"||app.Parent==null||!app.Parent.Name.Equals("content",StringComparison.OrdinalIgnoreCase)||app.Parent.Parent==null)return "";
+   string path=Path.Combine(app.Parent.Parent.FullName,"appworkshop_108600.acf");
+   LauncherMaintenance.NoReparse(path);if(!File.Exists(path)||new FileInfo(path).Length>4194304)return "";
+   string text=File.ReadAllText(path);
+   var installed=Regex.Match(text,@"""WorkshopItemsInstalled""\s*\{(?<entries>(?:\s*""[0-9]+""\s*\{[^{}]*\})*)\s*\}");
+   if(!installed.Success)return "";
+   var match=Regex.Match(installed.Groups["entries"].Value,@""""+item+@"""\s*\{[^{}]*?""manifest""\s*""([1-9][0-9]*)""");
+   return match.Success?match.Groups[1].Value:"";
+  }catch{return "";}
+ }
  static IEnumerable<string> SafeFiles(string root){LauncherMaintenance.NoReparse(root);if(!Directory.Exists(root))yield break;foreach(string file in Directory.GetFiles(root)){string ext=Path.GetExtension(file);if(Path.GetFileName(file)=="mod.info"||ext==".jar"||ext==".dll"||ext==".lua"){LauncherMaintenance.NoReparse(file);yield return file;}}foreach(string dir in Directory.GetDirectories(root)){LauncherMaintenance.NoReparse(dir);foreach(string file in SafeFiles(dir))yield return file;}}
  static IEnumerable<string> CodeFiles(string source){string mods=Path.Combine(source,"mods");LauncherMaintenance.NoReparse(mods);if(!Directory.Exists(mods))yield break;foreach(string folder in Directory.GetDirectories(mods)){LauncherMaintenance.NoReparse(folder);foreach(string part in new[]{folder}.Concat(Directory.GetDirectories(folder).Where(p=>Path.GetFileName(p)=="common"||Regex.IsMatch(Path.GetFileName(p),@"^4[12](?:\.\d+)*$")))){LauncherMaintenance.NoReparse(part);string info=Path.Combine(part,"mod.info");if(File.Exists(info)){LauncherMaintenance.NoReparse(info);yield return info;}foreach(string relative in new[]{"media/lua","media/java","libs"}){string root=Path.Combine(part,relative);foreach(string file in SafeFiles(root))yield return file;}}}}
  public static string Fingerprint(Engine e,string key){var files=new List<string>();foreach(ulong id in Items(key)){string source=InstallWorkflow.Source(e,id);if(!Directory.Exists(source))return "";files.AddRange(CodeFiles(source));}if(files.Count>10000)throw new Exception("扩展代码文件数量超过限制。");return DlssInstaller.Hash(Encoding.UTF8.GetBytes(string.Join("|",files.OrderBy(x=>x).Select(p=>p+"="+DlssInstaller.HashFile(p)))+string.Join("|",Items(key).Select(i=>Manifest(e,i)))));}

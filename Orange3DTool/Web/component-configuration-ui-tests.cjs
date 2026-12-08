@@ -1,7 +1,7 @@
 /* Production DOM/events; only the WebView transport and source inventory are fixtures. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {setup,route,chromium}=require('./experience-ui-tests.cjs');
-const output=path.resolve(__dirname,'../../artifacts/component-configuration-20261029');
+const output=path.resolve(process.env.OZL_TEST_ARTIFACT_ROOT||path.join(__dirname,'../../artifacts/component-configuration-20261029'));
 fs.mkdirSync(output,{recursive:true});
 const cases=[];const test=(name,run)=>cases.push({name,run});
 async function fixture(page,count=23){await page.evaluate(({count,theme})=>{
@@ -106,6 +106,28 @@ test('Workshop notices distinguish download, newly downloaded files and configur
  await page.evaluate(()=>workshopNoticeFixture.delayed());
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
  assert.equal(await page.evaluate(()=>orange.state.updates.items.find(r=>r.item==='3619862853').copyState),'current','late update metadata must stay with its original configuration');
+});
+
+test('author game range, local file version and Workshop release notes stay distinct',async page=>{
+ await route(page,'components');
+ await page.evaluate(()=>{
+  const state=orange.state;state.status.gameVersion={state:'known',value:'42.23.0'};
+  const values={viewpoint:['0.1.7','42.22','42.22','outside'],models:['1.0','42.22.2','','within'],chinese:['1.23','42.24','','outside'],buddy:['2.3.4','','','undeclared']};
+  for(const card of state.status.components){const [value,minimum,maximum,range]=values[card.id]||['','','','unavailable'];card.fileVersion={value,minimum,maximum,range,field:card.id==='buddy'?'JAR':'modversion'};}
+  orange.render();
+ });
+ const card=id=>page.locator(`[data-card="${id}"]`);
+ assert.match(await card('viewpoint').innerText(),/游戏 42\.23\.0[^\n]*超出作者范围[^\n]*42\.22/);
+ assert.match(await card('buddy').innerText(),/作者未声明范围/);
+ assert.match(await card('models').innerText(),/本地模组 1\.0/);
+ assert.equal(await card('models').locator('[data-component-range] span').innerText(),'达到最低要求 42.22.2，作者未注明上限');
+ assert.equal(await card('chinese').locator('[data-component-range] .status-warning').innerText(),'超出作者范围（最低 42.24）');
+ assert.match(await card('weather').innerText(),/作者范围待读取/);
+ assert.ok(await card('viewpoint').getByRole('button',{name:/启用 Viewpoint/}).isEnabled());
+ await card('models').locator('summary').click();
+ await card('models').getByRole('button',{name:/作者更新说明/}).click();
+ assert.ok(await page.evaluate(()=>sent.some(m=>m.action==='openExternal'&&m.payload.url==='https://steamcommunity.com/sharedfiles/filedetails/changelog/3810302175')));
+ assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base']);
 });
 
 test('quick page offers two base support cards and exactly five common 3D projects on one page',async page=>{

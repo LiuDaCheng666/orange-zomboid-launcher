@@ -3,7 +3,7 @@ namespace PZ3D {
  static partial class LaunchProfiles {
   static void StageOwned(Engine e,ProfileLaunchRequest request){
    request.Cancellation.ThrowIfCancellationRequested();e.GuardLaunch();if(Pending(e))throw new IOException("上一次启动会话尚未恢复。");string payload=Payload(request),nonce=payload.Split('\n')[1];var context=e.OwnedConfiguration;context.Initialize();
-   string bridge=Path.Combine(context.RuntimeDirectory,"bridge-"+nonce.Substring(0,12)),requestPath=LuaFile(e,RequestName);foreach(string file in RequestFiles(e)){LauncherMaintenance.NoReparse(file);if(File.Exists(file))throw new IOException("存在上次启动请求，未覆盖。");}if(Directory.Exists(bridge))throw new IOException("启动桥接目录已存在。");
+   string bridge=Path.Combine(context.RuntimeDirectory,"bridge-"+nonce.Substring(0,12));CheckRequestSlot(e);if(Directory.Exists(bridge))throw new IOException("启动桥接目录已存在。");
    byte[] original=File.ReadAllBytes(context.DefaultModsPath);var files=BridgeFiles(bridge,LegacyBuild(e));LiveModDiscovery.Session session=null;bool journaled=false;
    try{
     foreach(var file in files){request.Cancellation.ThrowIfCancellationRequested();LauncherComponents.Atomic(file.Key,file.Value);}
@@ -14,7 +14,7 @@ namespace PZ3D {
     if(record.CaptureEndpoint!=null){try{record.CaptureRevision=ServerWorkshopCatalog.Revision(e.Data,record.CaptureEndpoint);}catch{record.CaptureRevision=null;}}request.Cancellation.ThrowIfCancellationRequested();
     foreach(var file in files)record.Files[file.Key]=DlssInstaller.Hash(file.Value);ValidateOwnedRecord(e,record);if(request.ValidateBeforeStage!=null)request.ValidateBeforeStage();
     if(!SameOriginal(context.DefaultModsPath,original))throw new IOException("准备期间此启动配置已变化，请重试。");Atomic(Journal(e),Encoding.UTF8.GetBytes(Json.Serialize(record)));journaled=true;
-    Directory.CreateDirectory(Path.GetDirectoryName(requestPath));PrivateRequest(requestPath,payload);Atomic(LuaFile(e,StatusName),Encoding.UTF8.GetBytes("prepared\n"));e.LiveSession=session;
+    request.Cancellation.ThrowIfCancellationRequested();PublishRequest(e,payload,UsesModStorage(GameVersionProbe.Read(e.Game)),request.Kind=="server");e.LiveSession=session;
    }catch{if(journaled)Recover(e,true);else{if(session!=null)RemoveOwnedDirectory(context,session.Directory,"live-");RemoveOwnedDirectory(context,bridge,"bridge-");}throw;}
   }
   internal static LaunchConfigurationResolution RecoveryConfiguration(Engine source){if(!Pending(source))return null;var record=Load(source);if(record.ConfigurationMode!=null){var restored=OwnedRecoveryEngine(source,record);restored.LaunchConfiguration.Name="已启动配置";return restored.LaunchConfiguration;}if(record.SnapshotId!=null){var snapshot=SaveEnvironments.FindOwned(source.Data,source.Game,source.User);return new LaunchConfigurationResolution{Id="snapshot:"+snapshot.Id,Name=snapshot.Name,Kind="frozen",Available=true,Snapshot=snapshot};}return source.LaunchConfiguration;}
@@ -46,7 +46,7 @@ namespace PZ3D {
     // Use the same per-profile ordinary writer lease so checking and projection cannot race a later edit.
     string name="Local\\OrangeOrdinary-"+LauncherComponents.Hash(Encoding.UTF8.GetBytes(context.Root.ToUpperInvariant()));using(var mutex=new Mutex(false,name)){bool held=false;try{try{held=mutex.WaitOne(5000);}catch(AbandonedMutexException){held=true;}if(!held)throw new IOException("此配置正在保存，请稍后恢复会话。");if(!SameOriginal(context.DefaultModsPath,Convert.FromBase64String(record.Original)))conflict=true;else e.OwnedComponents().SaveOrdinary(ordinary,CancellationToken.None);}finally{if(held)mutex.ReleaseMutex();}}
    }
-   ClearRequest(e);RemoveOwnedDirectory(context,record.BridgeDirectory,"bridge-");if(!conflict)RemoveOwnedDirectory(context,record.SessionDirectory,"live-");File.Delete(Journal(e));e.LiveSession=null;
+   ClearRequest(e,record.Nonce);RemoveOwnedDirectory(context,record.BridgeDirectory,"bridge-");if(!conflict)RemoveOwnedDirectory(context,record.SessionDirectory,"live-");File.Delete(Journal(e));e.LiveSession=null;
    return conflict?"已保留此配置的新编辑；游戏期间的清单保留在会话目录供核对。":"已保存此配置的游戏内普通模组选择并清理启动会话。";
   }
  }

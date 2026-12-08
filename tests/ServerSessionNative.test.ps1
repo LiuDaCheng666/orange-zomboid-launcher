@@ -1,7 +1,12 @@
-param([string]$RunTag='current',[switch]$NativeUi,[string]$PreviousBridge)
+param([string]$RunTag='current',[switch]$NativeUi,[string]$PreviousBridge,[string]$VanillaOptionsLua,[string]$BuddyOptionsLua)
 $ErrorActionPreference='Stop'
 if($PreviousBridge){$env:OZL_PREVIOUS_BRIDGE=[IO.Path]::GetFullPath($PreviousBridge)}
 $repo=Split-Path -Parent $PSScriptRoot
+if($VanillaOptionsLua -or $BuddyOptionsLua){
+ $env:OZL_SESSION_TEST_VANILLA_LUA=(Get-Item -LiteralPath $VanillaOptionsLua).FullName
+ $env:OZL_SESSION_TEST_BUDDY_LUA=(Get-Item -LiteralPath $BuddyOptionsLua).FullName
+ $env:PYTHONPATH=(Join-Path $repo 'Dependencies/Python')
+}
 . (Join-Path $repo 'build/ProductionSources.ps1')
 $output=Join-Path $repo 'artifacts/server-session-native'
 [IO.Directory]::CreateDirectory($output)|Out-Null
@@ -12,6 +17,11 @@ $versionClasses=Join-Path $bin 'version-classes'
 & javac -encoding UTF-8 --release 8 -Xlint:-options -d $versionClasses (Join-Path $PSScriptRoot 'java/server-version/zombie/core/Core.java') (Join-Path $PSScriptRoot 'java/server-version/zombie/core/GameVersion.java')
 if($LASTEXITCODE -ne 0){throw 'B41 metadata fixture compilation failed'}
 $env:OZL_SERVER_VERSION_CLASSES=$versionClasses
+$storageClasses=Join-Path $bin 'scoped-storage-classes'
+[IO.Directory]::CreateDirectory($storageClasses)|Out-Null
+& javac -encoding UTF-8 --release 8 -Xlint:-options -d $storageClasses (Join-Path $PSScriptRoot 'java/scoped-storage-version/zombie/core/Core.java')
+if($LASTEXITCODE -ne 0){throw '42.23 metadata fixture compilation failed'}
+$env:OZL_STORAGE_VERSION_CLASSES=$storageClasses
 $sources=@(Get-OzlProductionSources -ProjectDirectory (Join-Path $repo 'Orange3DTool'))+(Join-Path $PSScriptRoot 'ServerSessionNative.cs')
 $refs=@('System.Web.Extensions.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Web.dll','System.Management.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll','System.Security.dll','System.Net.Http.dll')|ForEach-Object{"/reference:$_"}
 $sdk=Join-Path $repo 'Dependencies/WebView2/lib/net462'

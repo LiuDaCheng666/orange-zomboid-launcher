@@ -6,7 +6,13 @@ namespace PZ3D {static class GameBuildVersionTests {
  static void Jar(string game,byte[] bytes){Directory.CreateDirectory(game);string file=Path.Combine(game,"projectzomboid.jar");if(File.Exists(file))File.Delete(file);using(var zip=ZipFile.Open(file,ZipArchiveMode.Create))using(var entry=zip.CreateEntry("zombie/core/Core.class").Open())entry.Write(bytes,0,bytes.Length);}
  static void Main(string[] args){LauncherRuntime.Initialize();try{
   string root=Path.GetFullPath(args[0]),actual=args.Length>1?Path.GetFullPath(args[1]):null,game=Path.Combine(root,"game");Directory.CreateDirectory(root);
-  if(actual!=null)Check(new Version(args.Length>2?args[2]:"42.22.2").Equals(GameVersionProbe.Read(actual)),"actual installed version must include getGameAndBuildVersion suffix");
+  if(actual!=null){
+   string wanted=args.Length>2?args[2]:"42.22.2",display=args.Length>3?args[3]:wanted,suffix;
+   var numeric=GameVersionProbe.ReadWithSuffix(actual,out suffix);var metadata=LauncherStatusMetadata.GameVersion(actual);
+   Check(new Version(wanted).Equals(numeric),"actual installed numeric version must match "+wanted);
+   Check(numeric+suffix==display&&metadata.value==display&&numeric.Equals(metadata.number),"actual display and compatibility versions must match "+display+" and "+wanted);
+   Console.WriteLine("Actual archive version "+metadata.value+"; numeric compatibility "+numeric);
+  }
   foreach(string patch in new[]{".1",".2",".300"}){byte[] bytes=Compile(root,"","public String getGameAndBuildVersion(){return gameVersion+\""+patch+"\";}");Jar(game,bytes);byte[] original=File.ReadAllBytes(Path.Combine(game,"projectzomboid.jar"));Check(new Version("42.22"+patch).Equals(GameVersionProbe.Read(game)),"append exact numeric build suffix "+patch);Check(original.SequenceEqual(File.ReadAllBytes(Path.Combine(game,"projectzomboid.jar"))),"probe remains read-only");}
   Jar(game,Compile(root,".0","public String getGameAndBuildVersion(){return gameVersion.toString();}"));Check(new Version(42,22,0).Equals(GameVersionProbe.Read(game)),"existing constructor patch stays unchanged");
   Jar(game,Compile(root,"","public String unrelated(){return gameVersion+\".99\";}"));Check(new Version(42,22).Equals(GameVersionProbe.Read(game)),"ignore unrelated version-looking concat");

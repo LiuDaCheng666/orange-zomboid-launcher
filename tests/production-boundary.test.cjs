@@ -20,10 +20,12 @@ const approvedReleaseSources=['FeedbackService.cs','FeedbackUpload.cs','Feedback
 const approvedReleaseTests=['FeedbackDeadlineTests.cs','FeedbackTests.cs','ForceStopRecoveryTests.cs','GameStartupControlsTests.cs','LaunchByteComparisonTests.cs','LaunchPathValidationTests.cs','LaunchPendingTests.cs','NativeLaunchLatencyTests.cs','ProfileLatencyTests.cs','ServerTranslationBoundsTests.cs'];
 const approvedProductionNames=originalNames.filter(n=>!n.endsWith('Tests.cs')&&!['LauncherTestPaths.cs','CoreReleaseTool.cs'].includes(n)).concat(featureSources,approvedReleaseSources);
 const approvedTests=originalTests.concat(repairTests,featureTests,approvedReleaseTests);
-const librarySources=['LibraryController.cs','LibraryHost.cs','RecommendedServers.cs','SaveBackups.cs','SafehouseTransferFormat.cs','SafehouseTransfer.cs','JavaComponents.cs','VersionLibrary.cs','SteamVersionWorkflow.cs'];
-const libraryTests=['JavaComponentsTests.cs','LauncherGameVersionTests.cs','LibraryIntegrationTests.cs','RecommendedServersTests.cs','SafehouseTransferFormatTests.cs','SafehouseTransferTests.cs','SaveBackupsTests.cs','SteamVersionWorkflowTests.cs','VersionLaunchTests.cs','VersionLibrarySuiteTests.cs','VersionLibraryTests.cs'];
-const productionNames=approvedProductionNames.concat(librarySources);
-const diagnosticNames=productionNames.concat(approvedTests,libraryTests,['LauncherTestPaths.cs','DiagnosticProgram.cs','DiagnosticSelfTests.cs']);
+// Pin membership to the shipped 1.2.56 sources, independently of the resolver under test.
+const releaseCommit='fadc92c1b1278796e9b283d950b2a181d19dd8e4';
+const releaseResolver=execFileSync('git',['show',releaseCommit+':build/ProductionSources.ps1'],{cwd:root,encoding:'utf8'});
+const releaseProject=execFileSync('git',['ls-tree','--name-only',releaseCommit+':Orange3DTool'],{cwd:root,encoding:'utf8'}).trim().split(/\r?\n/);
+const productionNames=[...releaseResolver.split('function Get-OzlVelopackSources')[0].matchAll(/'([^']+\.cs)'/g)].map(match=>match[1]);
+const diagnosticNames=productionNames.concat(releaseProject.filter(name=>name.endsWith('Tests.cs')),['LauncherTestPaths.cs','DiagnosticProgram.cs']);
 const q=s=>"'"+s.replaceAll("'","''")+"'";
 function ps(command){return spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop'; "+command],{encoding:'utf8'});}
 function sources(dir=project,diagnostics=false){
@@ -41,9 +43,9 @@ test('baseline captures 84 original test files and 56 distinct invoked test suit
  assert.deepEqual([...approvedProductionNames].sort(),pinnedProduction.sort());
  assert.deepEqual([...approvedTests].sort(),approvedNames.filter(n=>n.endsWith('Tests.cs')&&n!=='DiagnosticSelfTests.cs').sort());
 });
-test('actual production input excludes tests and is the pinned approved membership plus explicit library files',()=>{
+test('actual production input excludes tests and exactly matches the reviewed release membership',()=>{
  const actual=sources();assert.equal(actual.filter(p=>p.endsWith('Tests.cs')).length,0,'production glob includes original 84 test files');
- assert.deepEqual(actual.map(p=>path.basename(p)).sort(),[...productionNames].sort());assert.equal(actual.length,117);
+ assert.deepEqual(actual.map(p=>path.basename(p)).sort(),[...productionNames].sort());assert.equal(actual.length,149);
  assert.equal(new Set(actual.map(p=>p.toLowerCase())).size,actual.length);assert.ok(actual.every(path.isAbsolute));
 });
 test('production entry does not dispatch diagnostic suites',()=>{
@@ -53,6 +55,8 @@ test('resolver excludes unknown source and fails closed for missing listed sourc
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ozl-sources-'));
  try{
  for(const n of new Set([...originalNames,...productionNames]))fs.writeFileSync(path.join(dir,n),'');
+ fs.mkdirSync(path.join(dir,'Web'));
+ for(const name of ['app.js','launch-configurations-module.inc.js'])fs.copyFileSync(path.join(project,'Web',name),path.join(dir,'Web',name));
  fs.writeFileSync(path.join(dir,'UnknownProduction.cs'),'');
  assert.deepEqual(sources(dir).map(p=>path.basename(p)).sort(),[...productionNames].sort());
  fs.unlinkSync(path.join(dir,'Program.cs'));
@@ -60,9 +64,9 @@ test('resolver excludes unknown source and fails closed for missing listed sourc
  assert.notEqual(r.status,0);assert.match(r.stderr,/Missing production source.*Program.cs/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
-test('diagnostic membership adds pinned approved and library tests, fixture paths and diagnostic files exactly once',()=>{
+test('diagnostic membership includes each reviewed test, fixture and entry point exactly once',()=>{
  const actual=sources(project,true).map(p=>path.basename(p));
- assert.equal(actual.length,diagnosticNames.length);assert.equal(actual.length,239);assert.equal(new Set(actual).size,actual.length);
+ assert.equal(actual.length,diagnosticNames.length);assert.equal(actual.length,295);assert.equal(new Set(actual).size,actual.length);
  assert.deepEqual(actual.sort(),[...diagnosticNames].sort());
 });
 test('dispatcher order, embedded Test class, workers and ordinary UI remain intact',()=>{
@@ -121,7 +125,8 @@ test('existing CoreReleaseTool selector adds exactly one source only for that en
  const r=ps('. '+q(path.join(root,'build/ProductionSources.ps1'))+'; $project='+q(project)+';$Entry='+q(entry)+';'+statements.concat(selectors).join(';')+'; $sources | ConvertTo-Json -Compress');
  assert.equal(r.status,0,r.stderr);const names=JSON.parse(r.stdout).map(p=>path.basename(p));
  assert.equal(names.filter(n=>n==='CoreReleaseTool.cs').length,entry==='PZ3D.CoreReleaseTool'?1:0);
- assert.equal(names.length,entry==='PZ3D.CoreReleaseTool'?240:239);assert.equal(new Set(names).size,names.length);
+ const expected=entry==='PZ3D.CoreReleaseTool'?diagnosticNames.concat('CoreReleaseTool.cs'):diagnosticNames;
+ assert.deepEqual([...names].sort(),[...expected].sort());assert.equal(new Set(names).size,names.length);
  }
 });
 test('direct package and native fixture compilers use diagnostic resolver and symbol',()=>{
