@@ -1,5 +1,6 @@
 """Release-only publication safety tests; no network access or executable payloads."""
 import hashlib
+import io
 import inspect
 import json
 from pathlib import Path
@@ -7,11 +8,30 @@ import stat
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 import test_velopack_release as fixtures
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
 import publish_software as publisher
+
+
+class VerificationStreamTests(unittest.TestCase):
+    def test_exit_status_before_output_eof_keeps_the_complete_inventory(self):
+        inventory = {"path": "x" * 200000, "last": "end"}
+        encoded = json.dumps(inventory).encode("utf-8")
+        connection = Mock()
+        channel = connection.open_session.return_value
+        # The first chunk is ready. More stdout arrives after the exit-status packet.
+        channel.recv_ready.side_effect = [True, False]
+        channel.recv.return_value = encoded[:65536]
+        channel.recv_stderr_ready.return_value = False
+        channel.exit_status_ready.return_value = True
+        channel.recv_exit_status.return_value = 0
+        channel.makefile.return_value = io.BytesIO(encoded)
+        channel.makefile_stderr.return_value = io.BytesIO()
+        self.assertEqual(publisher.command(connection, "print_inventory()"), inventory)
+        channel.close.assert_called_once()
 
 
 class MemoryRemote:

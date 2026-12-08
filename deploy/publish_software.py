@@ -1,5 +1,6 @@
 """Publish an authenticated software release without deploying or reconfiguring the website."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -46,20 +47,21 @@ def validate_current(path):
 
 def command(connection, script):
     channel = connection.open_session(timeout=30)
-    channel.settimeout(300)
-    channel.exec_command('python3 -c ' + shlex.quote(script))
-    channel.shutdown_write()
-    out, err = bytearray(), bytearray()
-    import select
-    while True:
-        if channel.recv_ready(): out.extend(channel.recv(65536))
-        if channel.recv_stderr_ready(): err.extend(channel.recv_stderr(65536))
-        if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready(): break
-        select.select([channel], [], [], 1)
-    code = channel.recv_exit_status()
-    channel.close()
+    try:
+        channel.settimeout(300)
+        channel.exec_command('python3 -c ' + shlex.quote(script))
+        channel.shutdown_write()
+        # An SSH exit status may arrive before the last stdout bytes. Both streams
+        # share a flow-control window, so drain stderr while reading stdout to EOF.
+        with channel.makefile('rb') as stdout, channel.makefile_stderr('rb') as stderr, ThreadPoolExecutor(max_workers=1) as reader:
+            error_output = reader.submit(stderr.read)
+            out = stdout.read()
+            err = error_output.result()
+        code = channel.recv_exit_status()
+    finally:
+        channel.close()
     if code: raise RuntimeError('Read-only remote verification failed: ' + err.decode(errors='replace')[-1500:])
-    return load_json(bytes(out))
+    return load_json(out)
 
 
 # These scripts only read. Their inputs are generated from fixed roots, a validated
