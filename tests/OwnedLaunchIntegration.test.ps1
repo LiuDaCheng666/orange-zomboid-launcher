@@ -14,5 +14,6 @@ if($LASTEXITCODE -ne 0){throw 'Owned entry fixture compilation failed'}
 & C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /target:exe "/out:$out/OwnedNativeProcessFixture.exe" (Join-Path $PSScriptRoot 'OwnedNativeProcessFixture.cs')
 if($LASTEXITCODE -ne 0){throw 'Owned process fixture compilation failed'}
 $env:OZL_OWNED_PROCESS_FIXTURE=Join-Path $out 'OwnedNativeProcessFixture.exe'
-& "$out/Test.exe"
+Push-Location -LiteralPath $repo
+try { & "$out/Test.exe" } finally { Pop-Location }
 if($LASTEXITCODE -ne 0){throw 'Owned entry fixture assertions failed'}

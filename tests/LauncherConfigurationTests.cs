@@ -29,6 +29,16 @@ static class LauncherConfigurationTests {
   foreach(string p in new[]{"jre64/bin/java.exe","jre64/bin/server/jvm.dll","projectzomboid.jar","steam_api64.dll","ZNetJNI64.dll","Lighting64.dll"})Touch(game,p);
   var args=c.StockArguments(42);Check(args.Contains("-Xmx6144m")&&args.Contains("-Xms1024m"),"owned heap");Check(!args.Any(a=>a.Contains("AlwaysPreTouch")||a.Contains("agent")||a.Contains("foreign")),"stock has no imported agents/pre-touch");
   Check(args.Contains("--enable-native-access=ALL-UNNAMED")&&args.Contains("zombie.gameStates.MainScreenState"),"B42 main and native access");Check(args[Array.IndexOf(args,"-cp")+1]==Path.Combine(game,"projectzomboid.jar"),"B42 no loose class override");
+  string separateHome=Path.Combine(root,"独立 profile"),separateUser=Path.Combine(separateHome,"Zomboid");
+  Directory.CreateDirectory(separateUser);
+  var isolated=LauncherConfiguration.ResolveIndexed(data,game,separateUser,null,separateUser,4096);
+  var isolatedArgs=Split(isolated.BuildStartInfo(42).Arguments);
+  Check(isolatedArgs.Contains("-cachedir="+separateUser)&&isolatedArgs.SingleOrDefault(a=>a.StartsWith("-Duser.home="))=="-Duser.home="+separateHome,"an isolated profile must keep Java data with its own Zomboid cache");
+  string player=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Zomboid");
+  foreach(string directory in new[]{player,user}){
+   var normal=LauncherConfiguration.ResolveIndexed(data,game,directory,null,player,4096);
+   Check(!normal.StockArguments(42).Any(a=>a.StartsWith("-Duser.home=")),"preserve the Windows home for standard and version-specific game caches");
+  }
   foreach(string key in new[]{"JAVA_TOOL_OPTIONS","_JAVA_OPTIONS","JDK_JAVA_OPTIONS"}){string old=Environment.GetEnvironmentVariable(key);try{Environment.SetEnvironmentVariable(key,"-javaagent:host.jar");var psi=c.BuildStartInfo(42);Check(!psi.EnvironmentVariables.ContainsKey(key),"child strips "+key);Check(Environment.GetEnvironmentVariable(key)=="-javaagent:host.jar","parent unchanged "+key);Check(psi.WorkingDirectory==game&&psi.EnvironmentVariables["SteamAppId"]=="108600"&&psi.EnvironmentVariables["SteamGameId"]=="108600","game cwd and Steam IDs");Check(psi.Arguments.Contains("-cachedir="+user),"real Chinese cachedir");}finally{Environment.SetEnvironmentVariable(key,old);}}
   foreach(string text in new[]{"中文 路径\\","a\\\"b","","C:\\a b\\"})Check(Split(LauncherConfiguration.QuoteArgument(text))[0]==text,"Windows argument round trip");
   foreach(string jar in LauncherConfiguration.Build41Jars)Touch(game,jar);Touch(game,"zombie/gameStates/MainScreenState.class");args=c.StockArguments(41);Check(!args.Contains("--enable-native-access=ALL-UNNAMED"),"B41 no Java25 option");Check(args[Array.IndexOf(args,"-cp")+1].Contains("lwjgl-natives-windows.jar")&&args[Array.IndexOf(args,"-cp")+1].EndsWith(game),"B41 concrete jars and loose classes");

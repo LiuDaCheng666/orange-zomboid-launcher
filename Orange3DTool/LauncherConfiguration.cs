@@ -67,6 +67,12 @@ namespace PZ3D {
    string cp;if(buildMajor==42)cp=Required("projectzomboid.jar");else{Required("zombie/gameStates/MainScreenState.class");cp=string.Join(";",Build41Jars.Select(Required).Concat(new[]{Game}));}
    int memory=MemoryMb;var args=new List<string>{"-Djava.awt.headless=true","-Dzomboid.steam=1","-Dzomboid.znetlog=1","-XX:-CreateCoredumpOnCrash","-XX:-OmitStackTraceInFastThrow","-XX:+UseG1GC","-Xms"+Math.Min(1024,memory)+"m","-Xmx"+memory+"m","-Djava.library.path="+Path.Combine(Game,"win64")+";"+Game};
    if(buildMajor==42){args.Add("--enable-native-access=ALL-UNNAMED");args.Add("--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED");}
+   // The JVM resolves the Windows account independently of -cachedir. Bind an
+   // explicitly separate profile only, never infer a home from a version cache.
+   if(string.Equals(User,OwnerUser,StringComparison.OrdinalIgnoreCase)&&string.Equals(Path.GetFileName(User),"Zomboid",StringComparison.OrdinalIgnoreCase)){
+    string home=Path.GetDirectoryName(User);
+    if(!string.Equals(home,Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),StringComparison.OrdinalIgnoreCase))args.Add("-Duser.home="+home);
+   }
    args.Add("-cp");args.Add(cp);args.Add("zombie.gameStates.MainScreenState");args.Add("-cachedir="+User);return args.ToArray();
   }
   public ProcessStartInfo BuildStartInfo(int buildMajor){var start=new ProcessStartInfo(Path.Combine(Game,"jre64","bin","java.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Game,Arguments=string.Join(" ",StockArguments(buildMajor).Select(QuoteArgument))};
