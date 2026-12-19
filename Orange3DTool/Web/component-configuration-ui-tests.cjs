@@ -34,7 +34,12 @@ async function fixture(page,count=23){await page.evaluate(({count,theme})=>{
   if(action==='componentsAction'&&f.holdAction)f.heldActions.push(perform);else if(action==='status'&&f.hold===id)f.held.push(perform);else queueMicrotask(perform);
  };
 },{count,theme:process.env.OZL_TEST_THEME||"dark"});await page.evaluate(()=>orange.launchConfigurationUi.reload());}
-async function settled(page){await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{}))));}
+async function settled(page){
+ // A viewport change can cancel a transition before its finished promise is read.
+ // Recheck live animations each frame so an idle transition cannot stall the test.
+ await page.waitForFunction(()=>document.getAnimations().every(a=>
+  !Number.isFinite(a.effect?.getComputedTiming().endTime)||a.playState==='idle'||a.playState==='finished'));
+}
 async function save(page){await page.locator('[data-mod-save-activate]').click();await page.waitForFunction(()=>orange.state.modProfileSaveFeedback==='已保存并启用'&&!document.querySelector('[data-mod-save-activate]').disabled);}
 
 // The earlier combined-page/no-overlap requirements were superseded by the approved three-entry workflow.
