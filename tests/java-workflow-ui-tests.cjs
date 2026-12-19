@@ -1,23 +1,98 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {setup,route,chromium}=require('../Orange3DTool/Web/experience-ui-tests.cjs');
-async function wire(page){await page.evaluate(()=>{
- window.workflowCalls=[];window.workflowMode='selectionRequired';window.workflowRows=['A','B'].map(id=>({token:id,modId:id,name:'组件 '+id,workshopId:'999001',packageName:'sample.'+id,version:'1.0',jarState:'present',enabled:false,canEnable:true,requires:[],limitations:['技术信息只在详情中显示']}));
- const base=chrome.webview.postMessage;chrome.webview.postMessage=m=>{if(!m.action.startsWith('javaComponents')&&m.action!=='cancel')return base(m);workflowCalls.push(m);let data={};
- if(m.action==='javaComponentsList')data={stamp:'one',rows:workflowRows,warnings:[]};
- if(m.action==='javaComponentsInstall'||m.action==='javaComponentsEnable'){
-  if(workflowMode==='reject'){queueMicrotask(()=>emitNative({id:m.id,ok:false,error:'下载连接中断，请重试'}));return;}if(workflowMode==='partial'){data={status:'partial',message:'依赖已启用；所选组件未完成',enabled:['DependencyDone'],downloaded:['999001'],unresolved:[{modId:'B',name:'组件 B',reason:'写入失败'}],recoveryPending:true};queueMicrotask(()=>emitNative({id:m.id,ok:true,data}));return;}
-  if(workflowMode==='hold'){window.workflowHeld=m;emitNative({event:'progress',data:{active:true,value:-1,text:'正在核对依赖 · 已处理 2 项'}});return;}
-  if(workflowMode==='completed'){if(m.action==='javaComponentsEnable')workflowRows=workflowRows.map(r=>r.token===m.payload.token?{...r,enabled:true,canEnable:false,canDisable:true}:r);data={status:'completed',message:'组件已启用',rows:workflowRows,enabled:[m.payload.token||'A'],downloaded:[],unresolved:[]};}
-  else data={status:workflowMode,message:workflowMode==='selectionRequired'?'请选择要启用的子模组':'无法自动安装此布局',rows:workflowRows,enabled:[],downloaded:['999001'],unresolved:workflowMode==='unresolved'?[{modId:'Missing',name:'依赖名称',reason:'找不到可靠工坊来源'}]:[]};
+const assert=require('node:assert/strict');
+const {run,route,workflow,calls,writes,confirmDownload,downloaded}=require('./java-workflow-fixture.cjs');
+
+run(async page=>{
+ const id='999001',download=page.locator('[data-workshop-download="'+id+'"]');
+ const mode=value=>page.evaluate(value=>workflowMode=value,value);
+ await workflow(page,id,[{id:'A',name:'组件 A'},{id:'B',name:'组件 B'}]);
+ await route(page,'workshop');
+ await download.click();await page.locator('#confirm-no').click();
+ assert.equal((await calls(page,'steamDownload')).length,0);
+
+ await mode('hold');await confirmDownload(page,id);
+ await page.waitForFunction(()=>!!window.workflowHeld);
+ assert.equal(await download.isDisabled(),true);
+ assert.equal(await page.locator('#task:visible').count(),1);
+ assert.match(await page.locator('#task-text').innerText(),/已处理 2 项/);
+ assert.equal(await page.locator('#progress').getAttribute('value'),null);
+ const query=page.locator('#workshop-query');
+ await query.fill('组件 B');assert.equal(await query.isEnabled(),true);
+ await route(page,'home');assert.equal(await page.locator('#task').isVisible(),true);
+ await route(page,'workshop');assert.equal(await query.inputValue(),'组件 B');
+ assert.equal(await download.isDisabled(),true);
+ await page.locator('#cancel').click();
+ await page.waitForFunction(()=>!orange.state.busy&&!window.workflowHeld);
+ assert.equal((await calls(page,'cancel')).length,1);
+ assert.equal((await calls(page,'javaComponentsInspectDownloaded')).length,0);
+ assert.match(await page.locator('#notice').innerText(),/已取消/);
+ assert.equal(await download.isEnabled(),true);
+
+ await mode('reject');await confirmDownload(page,id);
+ await page.waitForFunction(()=>!orange.state.busy);
+ assert.match(await page.locator('#notice').innerText(),/下载连接中断/);
+ assert.equal(await download.isEnabled(),true);
+ assert.deepEqual(await writes(page),[]);
+ await mode('completed');await confirmDownload(page,id);await downloaded(page,id);
+ const rows=page.locator('#profile-mod-available [data-mod-row]');
+ assert.equal(await rows.count(),2);
+ await rows.first().locator('details>summary').first().click();
+ await rows.first().locator('[data-mod-workshop]').click();
+ await page.waitForFunction(()=>workflowCalls.some(m=>m.action==='modOpenWorkshop'));
+ assert.deepEqual((await calls(page,'modOpenWorkshop'))[0].payload,{workshopId:id});
+
+ const workspace=await page.evaluate(()=>({selected:orange.state.route,read:workflowCalls.some(m=>m.action==='modProfiles'),profilesLoaded:!!orange.state.modProfiles}));
+ console.log('Workshop destination',JSON.stringify(workspace));
+ assert.equal(workspace.read,true,'opening the mod workspace from a first download must request profiles');
+ await page.locator('#mod-workspace-select').selectOption('p1');
+ await page.waitForFunction(()=>orange.state.modProfile?.id==='p1'&&!orange.state.loading.modProfile);
+ const a=page.locator('[data-mod-membership="A"]'),b=page.locator('[data-mod-membership="B"]');
+ const save=page.locator('[data-mod-save-activate]'),feedback=page.locator('[data-mod-profile-save-feedback]');
+ await a.check();await save.click();
+ await page.waitForFunction(()=>orange.state.modProfileSaveFeedback==='已保存并启用'&&!orange.state.busy);
+ await page.waitForFunction(()=>!document.querySelector('[data-mod-save-activate]').disabled);
+ // Named-profile writes go directly to ModernController and carry their own ID and stamp.
+ assert.deepEqual((await writes(page)).map(m=>[m.action,m.owner,m.payload]),[
+  ['modProfileSave',undefined,{id:'p1',name:'旧模组清单',mods:['A'],stamp:'mods-1'}],
+  ['modProfileActivate',undefined,{id:'p1',stamp:'mods-2',confirmed:true}]
+ ]);
+ assert.ok((await calls(page,'modProfiles')).every(m=>m.owner==='launcher'));
+ assert.equal((await calls(page,'modProfileActivate'))[0].payload.confirmed,true);
+ assert.equal(await a.isChecked(),true);assert.equal(await b.isChecked(),false);
+ assert.deepEqual(await page.evaluate(()=>fx.defaultMods),['A']);
+ const reads=await calls(page,'modProfiles','modCatalog');
+ await page.locator('[data-profiles-refresh="modProfiles"]').click();
+ await page.waitForFunction(n=>workflowCalls.filter(m=>['modProfiles','modCatalog'].includes(m.action)).length>=n+2,reads.length);
+ assert.deepEqual((await calls(page,'modProfiles','modCatalog')).slice(reads.length,reads.length+2).map(m=>m.action),['modProfiles','modCatalog']);
+ await b.check();
+ for(const [state,reason] of [['unsupported',/B 无法自动安装/],['unresolved',/Missing 找不到可靠工坊来源/],['partial',/配置已保存，启用失败.*DependencyDone.*B 写入失败.*仍需恢复/s]]){
+  await mode(state);
+  const attempts=(await calls(page,'modProfileSave')).length;
+  await save.click();
+  await page.waitForFunction(n=>workflowCalls.filter(m=>m.action==='modProfileSave').length>n&&!orange.state.busy&&!document.querySelector('[data-mod-save-activate]').disabled,attempts);
+  assert.match(await feedback.innerText(),reason);
+  assert.equal(await feedback.getAttribute('role'),'alert');
+  assert.equal(await save.isEnabled(),true);
+  assert.equal(await b.isChecked(),true,'a failure preserves the selection for retry');
+  assert.deepEqual(await page.evaluate(()=>fx.defaultMods),['A'],'previous activation survives failed save or activation');
  }
- if(m.action==='cancel'){const h=workflowHeld;workflowHeld=null;emitNative({id:h.id,ok:true,data:{status:'cancelled',cancelled:true,message:'已取消；已下载文件保留，尚未启用',rows:workflowRows,enabled:[],downloaded:['999001'],unresolved:[]}});}
- queueMicrotask(()=>emitNative({id:m.id,ok:true,data}));};
-});}
-(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{
- const {page,errors}=await setup(browser);await wire(page);await route(page,'components');await page.locator('[data-component-discover]').click();await page.locator('[data-component-download-cancel]').click();assert.equal(await page.locator('#workshop-component-dialog').count(),0);assert.equal(await page.evaluate(()=>workflowCalls.length),0);await page.locator('[data-component-discover]').click();await page.locator('#component-workshop-id').fill('https://steamcommunity.com/sharedfiles/filedetails/?id=999001');await page.locator('[data-component-download]').click();
- await page.waitForFunction(()=>workflowCalls.some(m=>m.action==='javaComponentsInstall'),{},{timeout:2500});assert.equal(await page.locator('#confirm[open]').count(),0);await page.locator('[data-java-component=A]').waitFor();assert.equal(await page.locator('[data-java-component]').count(),2);await page.locator('[data-java-component=A] [data-mod-workshop]').click();await page.waitForFunction(()=>sent.some(m=>m.action==='modOpenWorkshop'));assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.action==='modOpenWorkshop').payload),{workshopId:'999001'});assert.equal(await page.locator('.java-component-confirm[open]').count(),0);
- await page.evaluate(()=>workflowMode='completed');await page.locator('[data-java-component=A] [data-java-component-action=enable]').click();await page.waitForFunction(()=>workflowCalls.some(m=>m.action==='javaComponentsEnable'));assert.deepEqual(await page.evaluate(()=>workflowCalls.find(m=>m.action==='javaComponentsEnable').payload),{token:'A',confirmed:true});await page.waitForFunction(()=>!orange.state.busy);assert.match(await page.locator('[data-java-component=A]').innerText(),/已启用/);assert.match(await page.locator('[data-java-component=B]').innerText(),/未启用/);assert.equal(await page.locator('[data-java-component=A] details').getAttribute('open'),null);await page.locator('[data-java-components-refresh]').click();await page.waitForFunction(()=>workflowCalls.some(m=>m.action==='javaComponentsReconcile'));await page.waitForFunction(()=>workflowCalls.findIndex(m=>m.action==='javaComponentsReconcile')<workflowCalls.findLastIndex(m=>m.action==='javaComponentsList'));assert.deepEqual(await page.evaluate(()=>{const i=workflowCalls.findIndex(m=>m.action==='javaComponentsReconcile');return workflowCalls.slice(i,i+2).map(m=>m.action);}),['javaComponentsReconcile','javaComponentsList']);await page.waitForFunction(()=>!orange.state.busy);
- for(const mode of ['unsupported','unresolved','hold']){await page.evaluate(mode=>workflowMode=mode,mode);await page.locator('[data-java-component=B] [data-java-component-action=enable]').click();if(mode==='hold'){await page.waitForFunction(()=>!!window.workflowHeld);assert.equal(await page.locator('[data-component-discover]').isEnabled(),false,'conflicting install is unavailable during workflow');assert.equal(await page.locator('#task:visible,[data-java-workflow-result]:visible').count(),1,'one visible stage/count/cancel panel');assert.match(await page.locator('[data-java-workflow-stage]').innerText(),/已处理 2 项/);assert.equal(await page.locator('[data-java-workflow-progress]').getAttribute('value'),null);await page.locator('#java-components-search').fill('B');assert.equal(await page.locator('#java-components-search').isEnabled(),true);await route(page,'home');assert.equal(await page.locator('#task').isVisible(),true,'global task panel returns outside Java page');await route(page,'javaMods');assert.equal(await page.locator('#task').isVisible(),false);assert.match(await page.locator('[data-java-workflow-stage]').innerText(),/已处理 2 项/);await page.locator('[data-java-workflow-cancel]').click();}await page.waitForFunction(()=>!orange.state.busy);assert.match(await page.locator('[data-java-workflow-result]').innerText(),mode==='hold'?/已取消/:mode==='unresolved'?/Missing.*找不到可靠工坊来源/s:/无法自动安装/);assert.equal(await page.locator('[data-java-component=B] [data-java-component-action=enable]').isEnabled(),true);}
- for(const mode of ['reject','partial']){await page.evaluate(mode=>workflowMode=mode,mode);await page.locator('[data-java-component=B] [data-java-component-action=enable]').click();await page.waitForFunction(()=>!orange.state.busy);if(mode==='reject')assert.match(await page.locator('[role=alert]').innerText(),/下载连接中断/);else{const text=await page.locator('[data-java-workflow-result]').innerText();assert.match(text,/DependencyDone/);assert.match(text,/B.*写入失败/s);assert.match(text,/仍需恢复/);assert.doesNotMatch(text,/操作已完成|组件已启用/);}assert.equal(await page.locator('[data-java-component=B] [data-java-component-action=enable]').isEnabled(),true);}
- await page.evaluate(()=>workflowMode='completed');await page.locator('[data-java-component=B] [data-java-component-action=enable]').click();await page.waitForFunction(()=>!orange.state.busy);assert.match(await page.locator('[data-java-workflow-result]').innerText(),/组件已启用/);assert.doesNotMatch(await page.locator('[data-java-workflow-result]').innerText(),/找不到|无法自动安装/);await page.locator('[data-component-discover]').click();await page.locator('#workshop-component-dialog[open]').waitFor();await page.locator('#component-workshop-id').fill('999777');const installs=await page.evaluate(()=>workflowCalls.filter(m=>m.action==='javaComponentsInstall').length);await page.evaluate(()=>emitNative({event:'progress',data:{active:true,value:-1,text:'正在处理另一项组件安装'}}));await page.locator('[data-component-download]').click();assert.equal(await page.locator('#workshop-component-dialog[open]').count(),1,'busy submit retains entered link');assert.equal(await page.locator('#component-workshop-id').inputValue(),'999777');assert.match(await page.locator('#workshop-component-dialog [role=alert]').innerText(),/组件.*正在|正在.*组件/);assert.equal(await page.evaluate(()=>workflowCalls.filter(m=>m.action==='javaComponentsInstall').length),installs);await page.evaluate(()=>emitNative({event:'progress',data:{active:false}}));await page.locator('[data-component-download]').click();await page.waitForFunction(n=>workflowCalls.filter(m=>m.action==='javaComponentsInstall').length===n+1,installs);assert.equal(await page.locator('#workshop-component-dialog').count(),0);assert.deepEqual(errors,[]);await page.close();console.log('PASS workflow install selection, one-click enable, refresh reconciliation, unsupported/unresolved/cancel retry');
- }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+ await mode('completed');await save.click();
+ await page.waitForFunction(()=>orange.state.modProfileSaveFeedback==='已保存并启用'&&!orange.state.busy);
+ assert.deepEqual(await page.evaluate(()=>fx.defaultMods),['A','B']);
+ assert.equal(await feedback.getAttribute('role'),'status');
+ assert.doesNotMatch(await feedback.innerText(),/失败|仍需恢复|找不到|无法自动安装/);
+ assert.deepEqual(await calls(page,'javaSave','javaComponentsEnable','javaComponentsApply'),[]);
+
+ await route(page,'workshop');await query.fill('999777');
+ const count=(await calls(page,'steamDownload')).length;
+ await page.evaluate(()=>emitNative({event:'progress',data:{active:true,value:-1,text:'正在处理另一项组件安装'}}));
+ assert.equal(await download.isDisabled(),true);
+ await download.evaluate(e=>e.click());
+ assert.equal(await query.inputValue(),'999777');
+ assert.equal((await calls(page,'steamDownload')).length,count);
+ await page.evaluate(()=>emitNative({event:'progress',data:{active:false}}));
+ assert.equal(await download.isEnabled(),true);
+ await confirmDownload(page,id);
+ await page.waitForFunction(n=>workflowCalls.filter(m=>m.action==='steamDownload').length===n+1&&!orange.state.busy&&orange.state.route==='mods',count);
+ assert.equal((await calls(page,'steamDownload')).length,count+1);
+ console.log('PASS workshop cancel/hold/retry, bundle selection, source link, activation refresh and actionable save/activation failures');
+}).catch(error=>{console.error(error);process.exitCode=1;});

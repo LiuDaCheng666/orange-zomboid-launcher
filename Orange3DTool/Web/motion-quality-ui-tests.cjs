@@ -27,7 +27,7 @@ const {setup,route,routes,chromium}=require('./refresh-fixture.cjs');
     await page.evaluate(()=>{document.querySelector('[data-page="components"]').click();document.getAnimations().filter(a=>a.effect?.target?.id==='page').forEach(a=>a.pause());});await page.emulateMedia({reducedMotion:'reduce'});
     await page.waitForFunction(()=>document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).length===0);
     assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).length),0,'preference change left an entrance running');
-    await page.locator('[data-components-restore]').click();await page.locator('dialog[open]').waitFor();
+    await route(page,'maintenance');await page.locator('[data-maintenance="cache"]').click();await page.locator('dialog[open]').waitFor();
     assert.equal(await page.evaluate(()=>document.getAnimations().length),0);
     await page.locator('#confirm-no').click();await route(page,'settings');assert.equal(await page.evaluate(()=>document.getAnimations().length),0);
    }finally{await page.close();}

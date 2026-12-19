@@ -1,13 +1,64 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {setup,route,chromium}=require('../Orange3DTool/Web/experience-ui-tests.cjs');
-(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{const {page,errors}=await setup(browser);try{
- await page.evaluate(()=>{window.javaManagerCalls=[];orange.acceptStatus({...orange.state.status,components:[{id:'buddy',configured:true,title:'ZombieBuddy'}]});window.javaManagerRows=[{token:'framework',modId:'ZombieBuddy',name:'ZombieBuddy',packageName:'zombie.buddy',managedKey:'buddy',enabled:true,canEnable:false,canDisable:false,canUninstall:false,requires:[],conflicts:[],limitations:[]},{token:'manual',modId:'ManualExtra',name:'手动 Java 扩展',packageName:'sample.manual',version:'1.0',sourceKind:'user',jarState:'present',enabled:true,canEnable:false,canDisable:true,canUninstall:true,canRestore:false,receiptId:'',requires:[],conflicts:[],limitations:[]},{token:'unknown',name:'未知启动代理',packageName:'',sourceKind:'agent',jarState:'unverified',enabled:true,canEnable:false,canDisable:false,canUninstall:false,limitations:['来源未核实'],requires:[],conflicts:[]}];const original=chrome.webview.postMessage;chrome.webview.postMessage=m=>{if(!m.action.startsWith('javaComponents'))return original(m);javaManagerCalls.push(m);let data;if(m.action==='javaComponentsList')data={stamp:'inventory-1',rows:javaManagerRows,warnings:[],actionRequired:window.javaActionRequired||''};else if(m.action==='javaComponentsRecovery')data={pending:false};else if(m.action==='javaComponentsPreview')data={supported:true,previewStamp:'java-plan',operation:m.payload.operation,name:'手动 Java 扩展',message:'移除该扩展并保留恢复备份。',changes:['隔离声明的 Java 文件'],warnings:[]};else if(m.action==='javaComponentsApply'){javaManagerRows[1]={...javaManagerRows[1],enabled:false,canDisable:false,canUninstall:false,canRestore:true,receiptId:'own-receipt',jarState:'quarantined'};data={status:'completed',message:'已卸载手动 Java 扩展',changed:true,recoveryPending:false};}else data={};queueMicrotask(()=>emitNative({id:m.id,ok:true,data}));};});
- await route(page,'components');await page.locator('[data-page=javaMods]').click();await page.getByRole('heading',{name:'手动 Java 扩展',exact:true}).waitFor();
- assert.equal(await page.locator('[data-java-component=framework] [data-java-component-action]').count(),0,'protected framework uses existing component control');assert.equal(await page.locator('[data-java-component=unknown] button').count(),0,'unverified agents do not offer fake uninstall');assert.match(await page.locator('[data-java-component=unknown]').innerText(),/未核实/);assert.equal(await page.locator('[data-java-component=framework] [data-component=buddy]').getAttribute('data-operation'),'uninstall','managed installed framework keeps its existing close action');
- await page.locator('[data-java-component=manual] [data-java-component-action=uninstall]').click();await page.locator('.java-component-confirm[open]').waitFor();assert.equal(await page.evaluate(()=>javaManagerCalls.some(m=>m.action==='javaComponentsApply')),false,'opening uninstall review never changes files');await page.locator('[data-java-plan-cancel]').click();await page.locator('.java-component-confirm').waitFor({state:'detached'});
- assert.equal(await page.evaluate(()=>javaManagerCalls.some(m=>m.action==='javaComponentsApply')),false,'cancel never changes files');await page.locator('[data-java-component=manual] [data-java-component-action=uninstall]').click();await page.locator('[data-java-plan-confirm]').click();await page.locator('[data-java-component=manual] [data-java-component-action=restore]').waitFor();
- assert.deepEqual(await page.evaluate(()=>javaManagerCalls.find(m=>m.action==='javaComponentsApply').payload),{previewStamp:'java-plan',confirmed:true});assert.match(await page.locator('[data-java-component=manual]').innerText(),/已卸载/);
- await page.evaluate(()=>{javaManagerRows[1].jarState='present';javaActionRequired='请打开 Steam 并登录后刷新 Java 模组列表。';});await page.locator('[data-java-components-refresh]').click();await page.getByText('请打开 Steam 并登录后刷新 Java 模组列表。',{exact:true}).waitFor();assert.doesNotMatch(await page.locator('[data-java-component=manual]').innerText(),/已卸载/,'restore after disable is not mislabeled as uninstall');
- await page.locator('#java-components-search').fill('手动');assert.equal(await page.locator('[data-java-component]').count(),1);assert.equal(await page.locator('#java-components-search').evaluate(e=>e===document.activeElement),true,'search refresh preserves focus');
- const out=path.resolve(__dirname,'../artifacts/library-ui');fs.mkdirSync(out,{recursive:true});await page.locator('#java-components-search').fill('');await page.screenshot({path:path.join(out,'java-components-dark.png'),fullPage:true});assert.deepEqual(errors,[]);console.log('PASS Java manager protected framework, source ambiguity, explicit uninstall/cancel, restore state and search');
-}finally{await page.close();}}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+const {run,route,calls,writes}=require('./java-workflow-fixture.cjs');
+run(async page=>{
+ await page.evaluate(()=>{
+  window.workflowCalls=[];
+  fx.components=[{id:'buddy',item:'3408269915',title:'ZombieBuddy',configured:true,enabled:true,installed:true,
+   downloaded:true,canDisable:true,canUninstall:true,version:'1.0'}];
+  fx.defaultMods=['ManualJava'];fx.legacyMods=['ManualJava'];
+  fx.catalog=[
+   {id:'ZombieBuddy',name:'加载框架',componentManaged:true,javaComponent:true},
+   {id:'ManualJava',name:'手动 Java 扩展',author:'本机作者',source:'local',javaComponent:true,requires:[],componentManaged:false},
+   {id:'Plain',name:'普通扩展',author:'其他作者',source:'local',requires:[],componentManaged:false}
+  ];
+  orange.acceptStatus({...orange.state.status,components:fx.components});
+  mockService((m,reply,owner)=>{
+   workflowCalls.push({...m,owner});
+   if(m.action==='componentsAction'){
+    const installed=m.payload.operation==='enable';
+    Object.assign(fx.components[0],{configured:installed,enabled:installed,installed,canDisable:installed,canEnable:!installed,canUninstall:installed});
+    reply({status:'completed',message:installed?'已启用框架':'已卸载框架'});return;
+   }
+   if(m.action==='javaList'){reply({stamp:'java',supported:true,jars:[],warnings:['独立启动代理来源未核实']});return;}
+   return false;
+  });
+ });
+ await route(page,'components');
+ const uninstall=page.locator('[data-component="buddy"][data-operation="uninstall"]');
+ await uninstall.click();
+ assert.match(await page.locator('#confirm-body').innerText(),/保留工坊来源.*其他配置.*存档/);
+ assert.deepEqual(await writes(page),[]);
+ await page.locator('#confirm-no').click();
+ assert.deepEqual(await writes(page),[]);
+ await uninstall.click();await page.locator('#confirm-yes').click();
+ await page.waitForFunction(()=>!orange.state.busy&&workflowCalls.some(m=>m.action==='componentsAction'));
+ assert.deepEqual((await calls(page,'componentsAction')).map(m=>[m.owner,m.payload]),[['launcher',{component:'buddy',operation:'uninstall',confirmed:true}]]);
+ assert.equal(await uninstall.isEnabled(),false);
+ await page.locator('[data-component="buddy"][data-operation="enable"]').click();
+ await page.waitForFunction(()=>!orange.state.busy&&workflowCalls.filter(m=>m.action==='componentsAction').length===2);
+ assert.deepEqual((await calls(page,'componentsAction')).map(m=>m.payload.operation),['uninstall','enable']);
+ assert.equal(await uninstall.isEnabled(),true);
+ await route(page,'help');await page.locator('[data-java-open]').first().click();
+ assert.match(await page.locator('#java-help').innerText(),/独立启动代理来源未核实/);
+ assert.equal(await page.locator('#java-help [data-java-allow],#java-help [data-component]').count(),0);
+ await route(page,'mods');
+ await page.locator('#mod-workspace-select').selectOption('p1');
+ const manual=page.locator('[data-mod-membership="ManualJava"]');
+ await manual.waitFor();
+ assert.equal(await page.locator('[data-mod-membership="ZombieBuddy"]').count(),0,'protected framework managed only by its component card');
+ const search=page.locator('#profile-mod-search');
+ await search.fill('手动');
+ assert.equal(await page.locator('#profile-mod-available [data-mod-row]').count(),1);
+ assert.equal(await search.evaluate(e=>e===document.activeElement),true);
+ assert.equal(await manual.isChecked(),true);
+ await manual.uncheck();await page.locator('[data-mod-profile-reread]').click();await page.locator('#confirm-no').click();
+ assert.equal(await manual.isChecked(),false,'cancelling discard keeps the current draft');
+ await page.locator('[data-mod-profile-reread]').click();await page.locator('#confirm-yes').click();
+ await page.waitForFunction(()=>!orange.state.loading.modProfile&&!orange.state.modProfileDirty);
+ assert.equal(await manual.isChecked(),true,'re-reading the saved profile undoes the local removal');
+ assert.deepEqual((await writes(page)).map(m=>m.action),['componentsAction','componentsAction']);
+ await search.fill('');
+ const out=process.env.OZL_TEST_ARTIFACT_ROOT||path.resolve(__dirname,'../artifacts/library-ui');
+ fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'java-components-dark.png')});
+ console.log('PASS protected framework uninstall/cancel/enable, unverified source warning, manual Java profile search and discard');
+}).catch(error=>{console.error(error);process.exitCode=1;});

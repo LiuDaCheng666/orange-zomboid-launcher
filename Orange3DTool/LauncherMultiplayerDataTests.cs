@@ -18,7 +18,7 @@ namespace PZ3D {
    var e=new Engine(Path.Combine(root,"game"),Path.Combine(root,"user"),Path.Combine(root,"data"),test,SteamLaunchOptions.Unavailable,inventory);
    Directory.CreateDirectory(e.Game);File.WriteAllText(e.Config,"{\"vmArgs\":[\"-Xmx2g\"]}");return e;
   }
-  static string Clear(Engine e){using(var c=new ModernController(e.Game,e.User,e.Data,e.TestMode)){typeof(ModernController).GetField("engine",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(c,e);return new JavaScriptSerializer().Serialize(c.Execute("maintenance",new Dictionary<string,object>{{"kind","cacheAll"},{"confirmed",true}}));}}
+  static string Clear(Engine e){using(var c=new ModernController(e.Game,e.User,e.Data,e.TestMode,null,null,null,null,boundConfiguration:true)){typeof(ModernController).GetField("engine",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(c,e);return new JavaScriptSerializer().Serialize(c.Execute("maintenance",new Dictionary<string,object>{{"kind","cacheAll"},{"confirmed",true}}));}}
   public static int Main(){try{Run();return 0;}catch(Exception x){Console.WriteLine(x);return 1;}}
   public static void Run(){WholeTree();EmptyTree();ReparsePreflight();RuntimeAndPartialFailure();LockedFile();ChangedTree();DispatchPolicy();Console.WriteLine("MULTIPLAYER FULL DATA TESTS PASSED");}
   static void WholeTree(){

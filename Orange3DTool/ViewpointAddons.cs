@@ -50,8 +50,8 @@ namespace PZ3D {
    var result=new SourceInfo();if(path==null)return result;
    string[] lines;
    if(budget==null){
-    LauncherMaintenance.NoReparse(path);if(!File.Exists(path))return result;
-    if(new FileInfo(path).Length>262144)throw new IOException("模组元数据过大。");lines=File.ReadAllLines(path);
+    LauncherMaintenance.NoReparse(path);if(!SnapshotFileSystem.Files.Exists(path))return result;
+    if(new SnapshotFileSystem.Info(path).Length>262144)throw new IOException("模组元数据过大。");lines=SnapshotFileSystem.Files.ReadAllText(path).Split('\n','\r');
    }else{
     byte[] bytes=budget.Read(path,262144);if(bytes==null)return result;lines=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF').Split('\n');
    }
@@ -67,15 +67,15 @@ namespace PZ3D {
   internal static AddonFiles Resolve(Engine e,ViewpointAddon a,Version version,LaunchReadBudget budget){return ResolveSource(InstallWorkflow.Source(e,a.Item,budget),a.Id,version,budget,null);}
   // Card metadata must remain readable even when the optional Java payload is absent.
   internal static AddonFiles ResolveSource(string itemRoot,string modId,Version version,LaunchReadBudget budget,string selectedRoot,bool metadataOnly=false){
-   string root=Path.Combine(itemRoot,"mods");LauncherMaintenance.NoReparse(root);if(!Directory.Exists(root))throw new IOException("扩展尚未下载。");
+   string root=Path.Combine(itemRoot,"mods");LauncherMaintenance.NoReparse(root);if(!SnapshotFileSystem.Directories.Exists(root))throw new IOException("扩展尚未下载。");
    if(selectedRoot!=null){
     selectedRoot=Path.GetFullPath(selectedRoot).TrimEnd('\\','/');
     if(!string.Equals(Path.GetDirectoryName(selectedRoot),Path.GetFullPath(root).TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase))throw new IOException("所选模组不是当前来源 mods 的直接子目录。");
    }
    var found=new List<AddonFiles>();
-   foreach(string folder in selectedRoot!=null?new[]{selectedRoot}:budget==null?Directory.GetDirectories(root):budget.Directories(root)){
+   foreach(string folder in selectedRoot!=null?new[]{selectedRoot}:budget==null?SnapshotFileSystem.Directories.GetDirectories(root):budget.Directories(root)){
     LauncherMaintenance.NoReparse(folder);
-    var layout=ModLayout.Select(folder,version,budget==null?Directory.GetDirectories(folder):budget.Directories(folder));if(layout==null)continue;
+    var layout=ModLayout.Select(folder,version,budget==null?SnapshotFileSystem.Directories.GetDirectories(folder):budget.Directories(folder));if(layout==null)continue;
     string activeInfo=Path.Combine(layout.Active,"mod.info"),commonInfo=layout.Common==null?null:Path.Combine(layout.Common,"mod.info");
     var activeInfoData=ReadInfo(activeInfo,budget);var commonInfoData=ReadInfo(commonInfo,budget);
     if(!(activeInfoData.Ids.Count==0?commonInfoData:activeInfoData).Ids.Contains(modId))continue;
@@ -86,7 +86,7 @@ namespace PZ3D {
      common.Clear();
     }
     var meta=new Dictionary<string,string>(common,StringComparer.OrdinalIgnoreCase);foreach(var pair in active)meta[pair.Key]=pair.Value;
-    var resolved=new AddonFiles{Folder=folder,Info=File.Exists(activeInfo)?activeInfo:commonInfo,Metadata=meta};
+    var resolved=new AddonFiles{Folder=folder,Info=SnapshotFileSystem.Files.Exists(activeInfo)?activeInfo:commonInfo,Metadata=meta};
     if(!metadataOnly&&selectedRoot!=null){
      var choice=ResolveLiveJava(layout,active,common);resolved.Jar=choice.Item1;resolved.JavaMetadata=choice.Item2;
     }else if(!metadataOnly){
@@ -96,7 +96,7 @@ namespace PZ3D {
       foreach(string part in new[]{layout.Active,layout.Common}.Where(p=>p!=null).Distinct()){
        string path=Path.GetFullPath(Path.Combine(part,relative));
        if(!path.StartsWith(Path.GetFullPath(folder)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Java 扩展路径越界。");
-       LauncherMaintenance.NoReparse(path);if(File.Exists(path)){resolved.Jar=path;break;}
+       LauncherMaintenance.NoReparse(path);if(SnapshotFileSystem.Files.Exists(path)){resolved.Jar=path;break;}
       }
       if(resolved.Jar==null)throw new IOException("客户端 Java 文件缺失或无效。");
      }
@@ -113,7 +113,7 @@ namespace PZ3D {
     declared=true;if(!choice.Item1.TryGetValue("javaPkgName",out pkg)||string.IsNullOrWhiteSpace(pkg))continue;
     try{JavaComponents.Versions("2.3.4",choice.Item1,"ZBVersionMin","ZBVersionMax",false);}catch(IOException){continue;}
     if(relative.Replace('\\','/').IndexOf("/server/",StringComparison.OrdinalIgnoreCase)>=0)continue;
-    string path=JavaComponents.Payload(layout.Root,choice.Item2,relative);if(File.Exists(path))return Tuple.Create(path,choice.Item1);
+    string path=JavaComponents.Payload(layout.Root,choice.Item2,relative);if(SnapshotFileSystem.Files.Exists(path))return Tuple.Create(path,choice.Item1);
    }
    if(declared)throw new IOException("此模组的 Java 声明或文件不能用于 Buddy 2.3.4。");
    return Tuple.Create<string,Dictionary<string,string>>(null,active);

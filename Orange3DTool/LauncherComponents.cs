@@ -1,4 +1,8 @@
 using System;using System.IO;using System.Linq;using System.Text;using System.Collections.Generic;using System.Security.Cryptography;using System.Text.RegularExpressions;using System.Threading;using System.Web.Script.Serialization;
+using File=PZ3D.SnapshotFileSystem.Files;
+using Directory=PZ3D.SnapshotFileSystem.Directories;
+using FileInfo=PZ3D.SnapshotFileSystem.Info;
+using FileStream=PZ3D.SnapshotFileSystem.Stream;
 namespace PZ3D {
  // Live configuration records references, never installs into the source game or Workshop.
  sealed class LauncherComponents {

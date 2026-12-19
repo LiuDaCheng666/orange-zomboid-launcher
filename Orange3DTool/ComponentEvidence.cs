@@ -29,7 +29,7 @@ namespace PZ3D {static class ComponentEvidence {
    }
    if(id=="ZombieBuddy"&&result.field==""){
     string jar=Path.Combine(files.Folder,"libs","ZombieBuddy.jar");LauncherMaintenance.NoReparse(jar);
-    if(File.Exists(jar)){string value=CoreComponents.JarVersion(jar);if(value!="未读取到版本"){result.value=value;result.field="JAR";}}
+    if(SnapshotFileSystem.Files.Exists(jar)){string value=CoreComponents.JarVersion(jar);if(value!="未读取到版本"){result.value=value;result.field="JAR";}}
    }
    result.minimum=MetadataValue(files.Metadata,"versionMin");result.maximum=MetadataValue(files.Metadata,"versionMax");
    if(result.minimum==""&&result.maximum==""){result.range="undeclared";return result;}

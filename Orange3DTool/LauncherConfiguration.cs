@@ -6,6 +6,9 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
+using File=PZ3D.SnapshotFileSystem.Files;
+using Directory=PZ3D.SnapshotFileSystem.Directories;
+using FileInfo=PZ3D.SnapshotFileSystem.Info;
 namespace PZ3D {
  // A live context is deliberately separate from frozen snapshot manifests and Engine.Game/User.
  sealed class LauncherConfiguration {

@@ -989,6 +989,7 @@ main{padding:0 22px;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;
 .home-layout .current-config{display:block;grid-column:1/-1;margin:0;padding:10px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:none}
 .current-config h2{display:inline;font-size:12px;color:var(--muted);font-weight:500}.current-config>p{display:inline;margin-left:12px;font-size:12px}
 .home-manage{grid-column:1/-1;margin:0}.home-manage>summary{font-size:12px;padding:4px 0}.home-manage .actions{display:flex;flex-wrap:wrap;margin:12px 0;gap:8px}.home-manage .actions button{font-size:12px}.home-manage .compact-java{padding:12px 0 0;margin-top:12px;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:none}
+.play-launch [data-configuration-steam-result]{grid-column:1/-1;min-width:0;margin:0;overflow-wrap:anywhere}
 .play-launch .next-step{grid-column:1/-1;grid-row:1}
 @media(min-width:1101px){.header-menu>summary{display:none}.header-menu>.header-tools{position:static;display:flex;flex-direction:row;align-items:center;width:auto;padding:0;background:none;border:0;box-shadow:none;backdrop-filter:none}.header-tools #connection{font-size:11px}}
 @media(max-width:1100px){main{padding:0 18px}.home-layout .play-launch{grid-template-columns:minmax(160px,1fr) minmax(250px,1.4fr);gap:12px 18px}}
@@ -1233,7 +1234,10 @@ main:has(#page[data-route=mods]) .secondary-tabs{margin:0;padding:0;border-top:0
 .support-components .cover-missing small{max-width:60px;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.2}
 
 /* Save mod workspace shares the dense row controls; save library stays scrollable. */
-main:has(.save-mod-editor){display:flex;flex-direction:column;overflow:hidden}
+/* Keep status messages and the save toolbar readable in short windows.
+   The workspace scrolls only when these controls and the two lists cannot fit. */
+main:has(.save-mod-editor){display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto}
+main:has(.save-mod-editor)>:not(#page){flex-shrink:0}
 main:has(.save-mod-editor) .workspace-context{min-height:48px;flex-shrink:0;margin-bottom:8px;padding:8px 0}
 .save-mod-editor{display:flex;flex-direction:column;flex:1;min-height:0}
 .save-mod-editor .mod-manager{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;padding:10px;border-radius:10px}
@@ -1275,15 +1279,14 @@ main:has(.save-mod-editor) .secondary-tabs{margin:0;padding:0;border-top:0}
 .save-mod-editor .mod-row-details .mod-detail-cover .cover-missing svg{width:34px;height:34px}
 .save-mod-editor .mod-row-details .full-text{font-size:13px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 @media(max-width:1100px){.save-mod-editor .mod-row-details[open]{grid-column:1/-1;grid-row:auto}.mod-detail-heading{flex-direction:column;gap:12px}.save-mod-editor .mod-row-details .mod-detail-cover{flex-basis:auto;width:100%}.save-mod-editor .mod-row-details .mod-detail-cover>.cover{width:100%;height:150px}.mod-detail-heading-text h3{font-size:14px}}
-main:has([data-save-mod-editor]){display:flex;flex-direction:column;overflow:hidden}
-#page[data-route=saves]:has([data-save-mod-editor]){display:flex;flex-direction:column;flex:1;min-height:0}
-.save-mod-editor{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;padding:10px;border-radius:10px;overflow:hidden}
+#page[data-route=saves]:has([data-save-mod-editor]){display:flex;flex-direction:column;flex:1;min-height:auto}
+.save-mod-editor{display:flex;flex-direction:column;flex:1;min-height:auto;margin:0;padding:10px;border-radius:10px}
 .save-mod-toolbar,.save-profile-toolbar{display:flex;align-items:center;gap:8px;flex-shrink:0;min-width:0}
 .save-mod-toolbar h1{font-size:18px;line-height:24px;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .save-mod-toolbar button,.save-profile-toolbar button{padding:6px 10px;font-size:12px;white-space:nowrap}
 .save-context-info{font-size:11px;position:relative;flex-shrink:0}.save-context-info>summary{white-space:nowrap}.save-context-info[open]{max-width:340px}.save-context-info p{margin:5px 0;line-height:1.5}
 .save-profile-toolbar{margin-top:6px}.save-profile-toolbar label{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px}.save-profile-toolbar select{min-width:140px;max-width:300px;height:32px;min-height:32px;font-size:12px;padding:3px 8px}.save-profile-toolbar .small{font-size:11px}
-.save-mod-editor .mod-dual-pane{display:grid}.save-mod-editor .enabled-mods{list-style:none;padding:0;margin:0}
+.save-mod-editor .mod-dual-pane{display:grid;min-height:264px;contain:size}.save-mod-editor .enabled-mods{list-style:none;padding:0;margin:0}
 .save-mod-editor .local-feedback{margin:4px 0 0;flex-shrink:0;font-size:12px}.save-mod-editor .local-feedback:empty{display:none}
 .save-sort-findings{max-height:110px;overflow:auto;font-size:12px}.save-sort-findings p{margin:5px 0}
 .save-mod-editor [data-save-read-progress]{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:24px 0}.save-mod-editor [data-save-read-progress] progress{width:min(400px,100%)}

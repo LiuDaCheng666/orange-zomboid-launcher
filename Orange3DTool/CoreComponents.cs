@@ -14,7 +14,7 @@ namespace PZ3D {
   }
   internal static string JarVersion(string jar){
    try{
-    using(var zip=ZipFile.OpenRead(jar)){
+    using(var input=new SnapshotFileSystem.Stream(jar,FileMode.Open,FileAccess.Read,FileShare.Read))using(var zip=new ZipArchive(input,ZipArchiveMode.Read)){
      var entry=zip.GetEntry("META-INF/MANIFEST.MF");if(entry==null)return "未读取到版本";
      using(var reader=new StreamReader(entry.Open())){
       var line=new System.Text.StringBuilder();

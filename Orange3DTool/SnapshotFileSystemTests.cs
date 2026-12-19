@@ -21,6 +21,10 @@ namespace PZ3D {
    Check((bool)Call("Files","Exists",file)&&(bool)Call("Directories","Exists",selected),"explicit extended-path I/O creates real directories and files with registry zero");
    using(var stream=(FileStream)Activator.CreateInstance(Type("Stream"),new object[]{file,FileMode.Open,FileAccess.Read,FileShare.Read})){byte[] read=new byte[bytes.Length];Check(stream.Read(read,0,read.Length)==read.Length&&read.SequenceEqual(bytes),"long-path FileStream reads exact saved bytes");}
    var names=((System.Collections.Generic.IEnumerable<string>)Call("Directories","EnumerateFileSystemEntries",selected)).ToArray();Check(names.SequenceEqual(new[]{file})&&!names[0].StartsWith(@"\\?\"),"enumeration exposes ordinary paths for relative manifests and game arguments");
+   Check(((byte[])Call("Files","ReadAllBytes",file)).SequenceEqual(bytes)&&(string)Call("Files","ReadAllText",file,Encoding.UTF8)==Encoding.UTF8.GetString(bytes),"full binary and text reads preserve exact payloads beyond MAX_PATH");
+   string child=Path.Combine(selected,"子文件夹");Call("Directories","CreateDirectory",child);
+   var directories=(System.Collections.Generic.IEnumerable<string>)Call("Directories","EnumerateDirectories",selected);
+   Check(directories.SequenceEqual(new[]{child})&&((string[])Call("Directories","GetDirectories",selected)).SequenceEqual(new[]{child}),"directory-only enumeration keeps ordinary absolute paths and excludes regular files");
    object info=Activator.CreateInstance(Type("Info"),new object[]{file});Check((long)Type("Info").GetProperty("Length").GetValue(info,null)==bytes.Length,"long-path metadata reads the actual file size");
    DateTime stamp=new DateTime(2020,1,2,3,4,5,DateTimeKind.Utc);Call("Files","SetLastWriteTimeUtc",file,stamp);info=Activator.CreateInstance(Type("Info"),new object[]{file});Check((DateTime)Type("Info").GetProperty("LastWriteTimeUtc").GetValue(info,null)==stamp,"copy timestamps survive on long destinations");
    string moved=file+".moved",temp=file+".tmp";Call("Files","Move",file,moved);Call("Files","WriteAllBytes",temp,new byte[]{3,1,4});Call("Files","Replace",temp,moved,null);

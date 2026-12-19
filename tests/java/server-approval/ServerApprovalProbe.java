@@ -73,44 +73,45 @@ public final class ServerApprovalProbe {
             check(menuRoots.equals(manual ? Arrays.asList(local.toString(), root.resolve("context/local-pin/ClientExtra").toString()) : Collections.emptyList()), "pre-connection discovery follows the actual launch selection: " + menuRoots);
             System.out.println("[PROBE] no-local-same-id-cached-before-connection");
         }
-        Files.createDirectories(late);
-        Files.copy(Paths.get(args[1]), late.resolve("payload.jar"));
-        Files.write(late.resolve("mod.info"), ("id=ServerJava\nname=Late server Java\njavaJarFile=payload.jar\njavaPkgName=fixture.server\n").getBytes(StandardCharsets.UTF_8));
-        ChooseGameInfo.register("ServerJava", late.toString());
+        // Discovery selects mod roots. Buddy receives the active B42 directory from the game metadata fixture.
+        Path version = Files.createDirectories(late.resolve("42"));
+        Files.copy(Paths.get(args[1]), version.resolve("payload.jar"));
+        Files.write(version.resolve("mod.info"), ("id=ServerJava\nname=Late server Java\njavaJarFile=payload.jar\njavaPkgName=fixture.server\n").getBytes(StandardCharsets.UTF_8));
+        ChooseGameInfo.register("ServerJava", version.toString());
         System.out.println("[PROBE] late-server-source-created-after-premain");
-        if (args.length > 3 && "diagnostics".equals(args[3])) { diagnosticScopes(late.resolve("payload.jar")); return; }
+        if (args.length > 3 && "diagnostics".equals(args[3])) { diagnosticScopes(version.resolve("payload.jar")); return; }
         boolean force = args.length > 3 && "same-id-force".equals(args[3]);
         if (args.length > 3 && (manual || "client".equals(args[3]) || args[3].startsWith("same-id"))) {
             zombie.network.GameClient.client = true;
             zombie.network.GameClient.instance.serverMods.add("ServerJava");
             zombie.ZomboidFileSystem filesystem = new zombie.ZomboidFileSystem();
             if (manual) {
-                check(gate(late.resolve("payload.jar")), "outside native server loadMods the normal-menu gate still denies new Java even when client=true");
+                check(gate(version.resolve("payload.jar")), "outside native server loadMods the normal-menu gate still denies new Java even when client=true");
                 if ("manual-retry".equals(args[3])) {
                     try { filesystem.loadMods("throwBeforeServer"); throw new AssertionError("fixture must throw before Java loading"); }
                     catch (IllegalStateException expectedFailure) {}
-                    check(gate(late.resolve("payload.jar")), "failed server load releases the scoped gate before retry");
+                    check(gate(version.resolve("payload.jar")), "failed server load releases the scoped gate before retry");
                     check(!Files.exists(Paths.get(System.getProperty("ozl.fixture.executed"))), "failed load did not execute payload");
                 }
             }
             if (args[3].contains("same-id")) {
                 Path local = root.resolve("context/local-pin/ServerJava");
-                check(Files.isRegularFile(local.resolve("payload.jar")), "distinct local JAR existed at premain");
+                check(Files.isRegularFile(local.resolve("42/payload.jar")), "distinct local JAR existed at premain");
                 System.setProperty("ozl.fixture.discovery", local + "|" + late);
                 ArrayList<String> roots = new ArrayList<String>();
                 filesystem.getAllModFolders(roots);
                 List<String> expectedRoots = force ? Arrays.asList(late.toString(), root.resolve("context/local-pin/ClientExtra").toString()) : Arrays.asList(late.toString());
                 check(roots.equals(expectedRoots), "production Discovery.filter must retain the server's same-ID source and only forced extra source: " + roots);
-                ChooseGameInfo.register("ServerJava", roots.get(0));
-                if (force) ChooseGameInfo.register("ClientExtra", roots.get(1));
+                ChooseGameInfo.register("ServerJava", Paths.get(roots.get(0), "42").toString());
+                if (force) ChooseGameInfo.register("ClientExtra", Paths.get(roots.get(1), "42").toString());
                 System.out.println("[PROBE] actual-discovery-selected-server-over-local-pin");
             }
             filesystem.loadMods("currentGame");
             check(filesystem.loaded.equals(force ? Arrays.asList("ServerJava", "ClientExtra") : Arrays.asList("ServerJava")), "server order and all explicit local extras passed correctly through both production transformers: " + filesystem.loaded);
             if (manual) {
-                check(gate(late.resolve("payload.jar")), "successful server load releases the scoped gate");
+                check(gate(version.resolve("payload.jar")), "successful server load releases the scoped gate");
                 zombie.network.GameClient.client = false;
-                check(gate(late.resolve("payload.jar")), "returning to menu preserves single-player Java denial");
+                check(gate(version.resolve("payload.jar")), "returning to menu preserves single-player Java denial");
                 zombie.network.GameClient.instance.serverMods.clear();
                 if (args[3].contains("same-id")) {
                     ArrayList<String> restored = new ArrayList<String>();

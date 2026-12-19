@@ -6,7 +6,7 @@ $out=Join-Path ([IO.Path]::GetTempPath()) ('ozl-context-bin-'+[Guid]::NewGuid().
 $sources=@((Join-Path $PSScriptRoot 'LauncherConfigurationTests.cs'))
 $flags=@()
 $source=Join-Path $repo 'Orange3DTool/LauncherConfiguration.cs'
-if(Test-Path $source){$sources+=$source;$flags+='/define:CONTEXT_IMPLEMENTED'}
+if(Test-Path $source){$sources+=$source;$sources+=Join-Path $repo 'Orange3DTool/SnapshotFileSystem.cs';$flags+='/define:CONTEXT_IMPLEMENTED'}
 $refs=@('/reference:System.Web.Extensions.dll')
 if($Production){
  . (Join-Path $repo 'build/ProductionSources.ps1')

@@ -49,8 +49,8 @@ async function homePage(browser,theme){
       assert.ok(Math.abs(bounds.width-launchBounds.width)<=2&&Math.abs(bounds.x-launchBounds.x)<=2,'fullwidth hero aligns with the launch panel');assert.ok(bounds.y+bounds.height<=launchBounds.y+2,'hero precedes launch controls without overlap');
       assert.equal(await page.getByRole('button',{name:'启动到主菜单',exact:true}).count(),1,'homepage keeps a single launch button');
       assert.equal(await page.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth),true,'main must have no horizontal overflow');
-      await page.locator('#play-profile-select').scrollIntoViewIfNeeded();
-      assert.equal(await page.locator('#play-profile-select').isVisible(),true,'configuration remains reachable');
+      await page.locator('#launch-configuration-select').scrollIntoViewIfNeeded();
+      assert.equal(await page.locator('#launch-configuration-select').isVisible(),true,'configuration remains reachable');
       await page.locator('#launch').scrollIntoViewIfNeeded();
       assert.equal(await page.locator('#launch').evaluate(e=>{const r=e.getBoundingClientRect(),main=document.querySelector('main').getBoundingClientRect();return r.top>=main.top&&r.bottom<=main.bottom;}),true,'single launch control remains reachable inside main');
       assert.deepEqual(errors,[]);
@@ -58,14 +58,14 @@ async function homePage(browser,theme){
      }catch(e){failed++;console.error('FAIL homepage cover '+name+'\n'+e.stack);}
     }
     try{
-     await page.locator('#play-profile-select').selectOption('a'.repeat(32));
-     await page.waitForFunction(()=>fx.selected==='a'.repeat(32)&&!orange.state.playSelecting);
-     assert.equal(await page.evaluate(()=>sent.some(m=>['playProfileApply','launch','profileLaunch','javaSave','componentsAction'].includes(m.action))),false,'profile selection cannot apply settings or launch');
+     await page.locator('#launch-configuration-select').selectOption('live:'+'a'.repeat(32));
+     await page.waitForFunction(()=>orange.launchConfigurationUi.model.cover?.status.configurationId==='live:'+'a'.repeat(32));
+     assert.equal(await page.evaluate(()=>sent.some(m=>['playProfileApply','launch','profileLaunch','javaSave','componentsAction'].includes(m.payload?.action||m.action))),false,'profile selection cannot apply settings or launch');
      await page.evaluate(()=>orange.acceptStatus({...orange.state.status,running:true}));
      await page.waitForFunction(()=>orange.state.status.running);
      assert.equal(await page.locator('#launch').isDisabled(),true,'existing launch control is disabled while running');
      assert.equal(await page.getByRole('button',{name:'启动到主菜单',exact:true}).count(),1);
-     assert.equal(await page.locator('#play-profile-select').isEnabled(),true);
+     assert.equal(await page.locator('#launch-configuration-select').isEnabled(),true);
      assert.equal(await page.locator('#launch-target-kind').isEnabled(),true);
      passed++;console.log('PASS homepage selection and running state '+theme);
     }catch(e){failed++;console.error('FAIL homepage selection and running state '+theme+'\n'+e.stack);}

@@ -8,8 +8,8 @@ async function open(browser,theme='dark'){
  const result=await setup(browser,theme);const {page}=result;
  await page.evaluate(()=>{
   window.analysisReply={jobId:'',state:'idle',message:'',progress:0,report:null};window.analysisStart=null;window.analysisFailure='';window.analysisHeld=[];
-  const post=chrome.webview.postMessage;
-  chrome.webview.postMessage=m=>{
+  const post=fixtureService.postMessage;
+  fixtureService.postMessage=m=>{
    if(!m.action.startsWith('logAnalysis'))return post(m);
    sent.push(m);let data=analysisReply;
    if(m.action==='logAnalysisExport')data={message:'脱敏报告已导出'};

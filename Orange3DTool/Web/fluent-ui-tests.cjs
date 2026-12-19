@@ -16,7 +16,7 @@ test('Fluent compact navigation and keyboard utilities remain reachable after re
  for(const [width,height] of [[1440,900],[1280,900],[768,900],[1100,650],[733,507],[500,760]]){
   await page.setViewportSize({width,height});
   const bounds=await page.locator('nav [data-page]').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};}));
-  assert.equal(bounds.length,8);for(const r of bounds)assert.ok(r.left>=0&&r.right<=width&&r.top>=0&&r.bottom<=height,'all eight routes in bounds');
+  assert.equal(bounds.length,10);for(const r of bounds)assert.ok(r.left>=0&&r.right<=width&&r.top>=0&&r.bottom<=height,'all ten routes in bounds');
   for(const name of ['memory','settings','help']){const b=page.locator('nav [data-page="'+name+'"]');await b.focus();await page.keyboard.press('Enter');await page.waitForFunction(n=>document.querySelector('#page').dataset.route===n,name);}
   const summary=page.locator('.header-menu>summary');if(await summary.isVisible()&&!await page.locator('.header-menu').evaluate(e=>e.open)){await summary.focus();await page.keyboard.press('Enter');}
   const wasLight=await page.evaluate(()=>document.documentElement.classList.contains('light'));
@@ -39,16 +39,16 @@ test('Memory allocation leads compact system metrics',async browser=>{
 });
 test('Management catalog exposes six readable rows without page scrolling',async browser=>{
  const {page,errors}=await setup(browser,{catalogRows:8});await page.setViewportSize({width:1280,height:900});await route(page,'mods');
- const geometry=await page.locator('[data-mod-row]').evaluateAll(rows=>rows.map(e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,font:parseFloat(getComputedStyle(e.querySelector('.mod-row-title span')).fontSize)};}));
+ const geometry=await page.locator('[data-mod-row]').evaluateAll(rows=>rows.map(e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,font:parseFloat(getComputedStyle(e.querySelector('.mod-row-title strong')).fontSize)};}));
  assert.ok(geometry.filter(r=>r.top>=0&&r.bottom<=900).length>=6,JSON.stringify(geometry));assert.ok(geometry.every(r=>r.font>=12));assert.deepEqual(errors,[]);await page.close();
 });
 test('Core cards bound author art and collapsed management height',async browser=>{
  const {page}=await setup(browser);await route(page,'components');
- const cards=await page.locator('[data-core-components]>.component-card').evaluateAll(es=>es.map(e=>({height:e.getBoundingClientRect().height,cover:e.querySelector('.cover').getBoundingClientRect().height,fit:e.querySelector('img')?getComputedStyle(e.querySelector('img')).objectFit:'contain'})));
- assert.equal(cards.length,3);for(const c of cards){assert.ok(c.height<=250,JSON.stringify(c));assert.ok(c.cover>=72&&c.cover<=88,JSON.stringify(c));assert.equal(c.fit,'contain');}await page.close();
+ await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished)));const cards=await page.locator('[data-support-components]>.component-card,[data-card="chinese"]').evaluateAll(es=>es.map(e=>({kind:e.closest('[data-support-components]')?'support':'extension',height:e.getBoundingClientRect().height,cover:e.querySelector('.cover').getBoundingClientRect().height,fit:e.querySelector('img')?getComputedStyle(e.querySelector('img')).objectFit:'contain'})));
+ assert.equal(cards.length,3);for(const c of cards){assert.ok(c.height<=(c.kind==='support'?250:440),JSON.stringify(c));assert.equal(c.cover,c.kind==='support'?64:120,JSON.stringify(c));assert.equal(c.fit,'contain');}await page.close();
 });
 test('Core component primary operations align across independent cards',async browser=>{
- const {page}=await setup(browser);await route(page,'components');const positions=await page.locator('[data-core-components] .component-actions').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().top));assert.ok(Math.max(...positions)-Math.min(...positions)<=1,JSON.stringify(positions));await page.close();
+ const {page}=await setup(browser);await route(page,'components');const positions=await page.locator('[data-support-components] .component-actions').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().top));assert.ok(Math.max(...positions)-Math.min(...positions)<=1,JSON.stringify(positions));await page.close();
 });
 test('Short viewport confirmation keeps long path data and return reachable',async browser=>{
  const {page}=await setup(browser);await page.setViewportSize({width:733,height:507});
@@ -105,7 +105,7 @@ test('Long server workshop panel keeps import and running-job cancellation reach
 });
 test('Reorganized component and profile actions retain bridge payloads',async browser=>{
  const {page}=await setup(browser);await route(page,'components');await page.locator('[data-component="buddy"][data-operation="uninstall"]').click();if(await page.locator('#confirm').isVisible())await page.locator('#confirm-yes').click();
- await page.waitForFunction(()=>sent.some(m=>m.action==='componentsAction'));assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.action==='componentsAction').payload),{component:'buddy',operation:'uninstall',confirmed:true});
+ await page.waitForFunction(()=>sent.some(m=>m.payload?.action==='componentsAction'));assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.payload?.action==='componentsAction').payload.payload),{component:'buddy',operation:'uninstall',confirmed:true});
  await route(page,'mods');await page.locator('#mod-workspace-select').selectOption('relax');await page.waitForFunction(()=>sent.some(m=>m.action==='modProfileGet'));assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.action==='modProfileGet').payload),{id:'relax'});await page.close();
 });
 if(require.main===module)(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});let failed=0;try{for(const t of tests){try{await t.fn(browser);console.log('PASS '+t.name);}catch(e){failed++;console.error('FAIL '+t.name+'\n'+e.stack);}}}finally{await browser.close();}if(failed)process.exitCode=1;})();

@@ -10,10 +10,10 @@ const tests=[{name:'pending import preserves newer text and protects its draft',
 }},{name:'manual catalog refresh replaces stable cover identity and ignores outstanding old response',fn:async browser=>{
  const {page}=await setup(browser,{clock:true});await page.evaluate(()=>{
   window.coverRequests=[];const original=chrome.webview.postMessage;
-  chrome.webview.postMessage=m=>{if(m.action==='modCover'){coverRequests.push(m);return;}if(m.action==='modCatalog'){queueMicrotask(()=>reply({data:{id:m.id,ok:true,data:{mods:[{id:'poster',title:'Poster',coverToken:'stable',cover:'',requires:[]}],warnings:[]}}}));return;}original(m);};
+  chrome.webview.postMessage=m=>{if(m.action==='configurationRequest'&&m.payload.action==='modCover'){coverRequests.push(m);return;}if(m.action==='configurationRequest'&&m.payload.action==='modCatalog'){queueMicrotask(()=>reply({data:{id:m.id,ok:true,data:{configurationId:m.payload.id,data:{mods:[{id:'poster',title:'Poster',coverToken:'stable',cover:'',requires:[]}],warnings:[]}}}}));return;}original(m);};
   window.coverImages={};
   for(const color of ['red','green','blue']){const canvas=document.createElement('canvas');canvas.width=canvas.height=2;const context=canvas.getContext('2d');context.fillStyle=color;context.fillRect(0,0,2,2);coverImages[color]=canvas.toDataURL();}
-  window.answerCover=(index,color)=>reply({data:{id:coverRequests[index].id,ok:true,data:{token:'stable',cover:coverImages[color]||''}}});
+  window.answerCover=(index,color)=>reply({data:{id:coverRequests[index].id,ok:true,data:{configurationId:coverRequests[index].payload.id,data:{token:'stable',cover:coverImages[color]||''}}}});
  });
  await route(page,'mods');await page.waitForFunction(()=>coverRequests.length===1);
  await page.evaluate(()=>{orange.state.modCatalog=null;});await route(page,'settings');await route(page,'mods');

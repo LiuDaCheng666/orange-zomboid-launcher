@@ -1,5 +1,7 @@
 package zombie.Lua;
 public final class LuaManager {
+    public static Runnable directoryProbe;
+    public static void LoadDirBase(String path,boolean check) { directoryProbe.run(); }
     public static Exposer exposer;
     public static se.krka.kahlua.vm.KahluaTable env;
     public static final class Exposer {

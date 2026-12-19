@@ -13,10 +13,11 @@ $refs+="/resource:$repo/Orange3DTool/Assets/OrangeStartup.jar,OrangeStartup.jar"
 $refs+="/resource:$repo/Orange3DTool/Assets/OrangeLaunchBridge.lua,OrangeLaunchBridge.lua"
 $sdk=Join-Path $repo 'Dependencies/WebView2/lib/net462'
 $refs+="/reference:$sdk/Microsoft.Web.WebView2.Core.dll";$refs+="/reference:$sdk/Microsoft.Web.WebView2.WinForms.dll"
-& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /target:exe /main:PZ3D.FrozenConfigurationEditorTests $refs "/out:$out/Test.exe" $sources
+& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /target:exe "/win32manifest:$repo/Orange3DTool/app.manifest" /main:PZ3D.FrozenConfigurationEditorTests $refs "/out:$out/Test.exe" $sources
 if($LASTEXITCODE -ne 0){throw 'Owned entry fixture compilation failed'}
 & C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /target:exe "/out:$out/OwnedNativeProcessFixture.exe" (Join-Path $PSScriptRoot 'OwnedNativeProcessFixture.cs')
 if($LASTEXITCODE -ne 0){throw 'Owned process fixture compilation failed'}
 $env:OZL_OWNED_PROCESS_FIXTURE=Join-Path $out 'OwnedNativeProcessFixture.exe'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LauncherFixture.exe.config') -Destination ("$out/Test.exe"+'.config')
 & "$out/Test.exe"
 if($LASTEXITCODE -ne 0){throw 'Owned entry fixture assertions failed'}

@@ -25,7 +25,21 @@ namespace PZ3D {static class GameStartupBridgeTests {
   using(var unrelatedJava=StartFixture(e,600,Path.Combine("jre64","bin","java.exe"))){Check(Find(e,DateTime.UtcNow.AddSeconds(-5).Ticks)==null,"same-runtime unknown Java cannot satisfy the client wait");unrelatedJava.WaitForExit();}
   using(var old=StartFixture(e,1000)){Check(Find(e,DateTime.UtcNow.AddSeconds(1).Ticks)==null,"client born before this session cannot satisfy the wait");old.WaitForExit();}
   var delayed=new Thread(()=>{Thread.Sleep(250);using(var child=StartFixture(e,650)){Thread.Sleep(200);Check(LaunchProfiles.Pending(e),"running client retains temporary bridge until exit");child.WaitForExit();}});delayed.Start();timer.Restart();result=Watch(e,nonce,4);delayed.Join();Check(result==0&&timer.ElapsedMilliseconds>=800&&!LaunchProfiles.Pending(e)&&File.ReadAllBytes(e.Mods).SequenceEqual(original),"delayed real client is tracked to exit before exact recovery");
-  var failed=Fixture("open-fail");File.Copy(Assembly.GetExecutingAssembly().Location,Path.Combine(failed.Game,"ProjectZomboid64.exe"));byte[] beforeFailure=File.ReadAllBytes(failed.Mods);var native=new Engine(failed.Game,failed.User,failed.Data,false,SteamLaunchOptions.Unavailable,name=>new Process[0]);bool opened=false,thrown=false;try{LaunchProfiles.LaunchNormal(native,nonce,()=>{opened=true;Check(LaunchProfiles.Pending(native)&&Record(native).State=="prepared","Steam opens only after durable staging");throw new InvalidOperationException("synthetic Steam open failure");});}catch(InvalidOperationException){thrown=true;}Check(opened&&thrown&&!LaunchProfiles.Pending(native)&&File.ReadAllBytes(native.Mods).SequenceEqual(beforeFailure),"Steam open failure restores exact defaults and removes the private request");
+  var failed=Fixture("open-fail");string marker=Path.Combine(failed.Game,"ProjectZomboid64.exe");
+  File.Copy(Assembly.GetExecutingAssembly().Location,marker);
+  byte[] beforeFailure=File.ReadAllBytes(failed.Mods);
+  var native=new Engine(failed.Game,failed.User,failed.Data,false,SteamLaunchOptions.Unavailable,name=>new Process[0]);
+  bool opened=false,thrown=false;
+  try{
+   // Only the initial directory check needs the synthetic EXE. Move it before
+   // Steam submission so the fixture never registers a real Windows GPU preference.
+   LaunchProfiles.LaunchNormal(native,nonce,()=>{
+    opened=true;Check(LaunchProfiles.Pending(native)&&Record(native).State=="prepared","Steam opens only after durable staging");
+    throw new InvalidOperationException("synthetic Steam open failure");
+   },validateBeforeStage:()=>File.Move(marker,marker+".fixture"));
+  }catch(InvalidOperationException){thrown=true;}
+  Check(opened&&thrown&&!LaunchProfiles.Pending(native)&&File.ReadAllBytes(native.Mods).SequenceEqual(beforeFailure),"Steam open failure restores exact defaults and removes the private request");
+  Check(File.Exists(marker+".fixture")&&!File.Exists(marker),"Steam failure fixture leaves no game executable registered for graphics preferences");
   LaunchProfiles.Stage(e,Request(new string('b',32)));MarkLaunched(e);Check(Watch(e,nonce,.1)==0&&LaunchProfiles.Pending(e),"old Steam watcher cannot clean a newer session");LaunchProfiles.Recover(e,true);
  }
  public static int Main(string[] args){int fixtureArgument=Array.IndexOf(args,"--bridge-fixture");if(fixtureArgument>=0&&fixtureArgument+1<args.Length){int duration=int.Parse(args[fixtureArgument+1]);if(duration<0)Console.ReadLine();else Thread.Sleep(duration);return 0;}try{Run();return 0;}catch(Exception ex){Console.WriteLine(ex);return 1;}}

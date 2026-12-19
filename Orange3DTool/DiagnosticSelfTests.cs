@@ -36,7 +36,10 @@ namespace PZ3D {
    File.WriteAllText(e.Config,"{\"vmArgs\":[\"-agentlib:zbNative\",\"-Xmx12g\"],\"windows\":{\"10\":{\"vmArgs\":[\"-javaagent:ZombieBuddy.jar\",\"-XX:+UseZGC\"]}}}");
    e.Switch(false,false);string disabled=File.ReadAllText(e.Config);Assert(!disabled.Contains("zbNative")&&!disabled.Contains("ZombieBuddy.jar")&&disabled.Contains("UseZGC"),"disable OS-specific agent too");
    e.Switch(false,false);Assert(File.ReadAllText(e.Config)==disabled,"idempotent disable");
-   string bat=Path.Combine(game,"ProjectZomboid64.bat");File.WriteAllText(bat,"SET _JAVA_OPTIONS=-agentlib:zbNative");bool refused=false;try{e.Switch(false,false);}catch{refused=true;}Assert(refused,"detect independent BAT loader");
+   string bat=Path.Combine(game,"ProjectZomboid64.bat");File.WriteAllText(bat,"SET _JAVA_OPTIONS=-agentlib:zbNative");byte[] script=File.ReadAllBytes(bat);e.Switch(false,false);
+   Assert(File.ReadAllBytes(bat).SequenceEqual(script)&&File.ReadAllText(e.Config)==disabled,"component switch leaves an independent BAT loader and disabled JSON intact");
+   var preview=BuddyTakeover.Preview(e);
+   Assert(preview.supported&&preview.hasConflicts&&preview.locations.Contains(Path.GetFileName(bat))&&File.ReadAllBytes(bat).SequenceEqual(script),"explicit takeover detects independent BAT loader without changing it");
    string zip=Path.Combine(root,"example.zip");using(var a=ZipFile.Open(zip,ZipArchiveMode.Create)){using(var w=new StreamWriter(a.CreateEntry("shaders/final.fsh").Open())){w.Write("void main() {}");}}
    e.Import(zip);Assert(File.Exists(Path.Combine(user,"viewpoint-shaderpacks","example.zip")),"shader ZIP import");bool duplicate=false;try{e.Import(zip);}catch{duplicate=true;}Assert(duplicate,"shader import does not overwrite");
    Console.WriteLine("EXTRA TESTS PASSED");

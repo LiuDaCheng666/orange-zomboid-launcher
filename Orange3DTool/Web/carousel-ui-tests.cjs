@@ -27,10 +27,10 @@ test('packaged gallery decodes unchanged candidates and rotates at eight seconds
    assert.deepEqual(Buffer.from(resources[name].split(',')[1],'base64'),fs.readFileSync(path.join(root,'docs/assets/cover-candidates',name+'.png')));
    assert.deepEqual(await p.evaluate(async src=>{const i=new Image();i.src=src;await i.decode();return[i.naturalWidth,i.naturalHeight];},resources[name]),[1672,941]);
   }
-  await p.locator('#play-profile-select').selectOption('a'.repeat(32));await p.waitForFunction(()=>!orange.state.playSelecting);await p.locator('#launch-target-kind').focus();
+  await p.locator('#launch-configuration-select').selectOption('live:'+'a'.repeat(32));await p.waitForFunction(()=>orange.launchConfigurationUi.model.cover?.status.configurationId==='live:'+'a'.repeat(32));await p.locator('#launch-target-kind').focus();
   await p.evaluate(()=>{window.launchNode=document.querySelector('#launch');window.actualNode=document.querySelector('[data-home-actual]');window.focusNode=document.activeElement;window.actualRect=actualNode.getBoundingClientRect().toJSON();window.actualText=actualNode.textContent;});
   await tick(p,7999);assert.equal(await id(p),'original');await tick(p,1);await p.waitForFunction(()=>document.querySelector('[data-home-cover]').dataset.sceneId==='crossroads');
-  assert.deepEqual(await p.evaluate(()=>[launchNode===document.querySelector('#launch'),actualNode===document.querySelector('[data-home-actual]'),focusNode===document.activeElement,actualNode.textContent===actualText,JSON.stringify(actualNode.getBoundingClientRect().toJSON())===JSON.stringify(actualRect),document.querySelector('#play-profile-select').value]),[true,true,true,true,true,'a'.repeat(32)]);
+  assert.deepEqual(await p.evaluate(()=>[launchNode===document.querySelector('#launch'),actualNode===document.querySelector('[data-home-actual]'),focusNode===document.activeElement,actualNode.textContent===actualText,JSON.stringify(actualNode.getBoundingClientRect().toJSON())===JSON.stringify(actualRect),document.querySelector('#launch-configuration-select').value]),[true,true,true,true,true,'live:'+'a'.repeat(32)]);
   assert.deepEqual(errors,[]);
  }finally{await p.close();}
 });

@@ -30,16 +30,20 @@ namespace PZ3D {
    var request=new ProfileLaunchRequest{Kind="server",Host="127.0.0.1",Port=1,Username="synthetic"};
    LaunchProfiles.Stage(e,request);
    string overlay=Path.Combine(ServerLaunchTranslations.Root(e,"B42ModTrans_CN"),"42","media","lua","shared","Translate","CN","Sandbox.json");
-   Check(File.ReadAllBytes(overlay).SequenceEqual(content),"normal current-sized translation does not block server staging and keeps every byte");
-   Check(LaunchProfiles.Pending(e)&&File.ReadAllText(e.Mods).Contains("OZLServerTranslations_B42ModTrans_CN"),"server request and full text overlay are staged together");
+   var generated=ServerLaunchTranslations.Build(e,SaveProfiles.DefaultMods(original));
+   Check(generated[overlay].SequenceEqual(content),"legacy text-only overlay builder preserves every byte of the current-sized translation");
+   string session=e.LiveSession.Directory;
+   Check(!File.Exists(overlay)&&File.ReadAllBytes(e.Mods).SequenceEqual(original),"current staging leaves original translation selections and files untouched");
+   Check(LaunchProfiles.Pending(e)&&SaveProfiles.DefaultMods(File.ReadAllBytes(Path.Combine(session,"mods","default.txt"))).SequenceEqual(new[]{"OrangeLauncherSession"})&&!e.LiveSession.EnabledIds.Any(ServerLaunchTranslations.IsOverlay),"current server request uses its own bridge and no legacy overlays");
    LaunchProfiles.Recover(e,true);
-   Check(File.ReadAllBytes(e.Mods).SequenceEqual(original)&&!File.Exists(overlay)&&!LaunchProfiles.Pending(e),"recovery restores original selections and clears only owned translation files");
+   Check(File.ReadAllBytes(e.Mods).SequenceEqual(original)&&!Directory.Exists(session)&&!File.Exists(overlay)&&!LaunchProfiles.Pending(e),"recovery restores original selections and clears only owned translation files");
    Check(File.ReadAllBytes(file).SequenceEqual(content),"source translation pack remains unchanged");
    byte[] larger=new byte[16*1024*1024+1];Put(file,larger);var built=ServerLaunchTranslations.Build(e,new[]{"B42ModTrans_CN"});
-   Check(built[overlay].Length==larger.Length,"a source larger than 16 MiB is still copied completely");
+   Check(built[overlay].SequenceEqual(larger),"a source larger than 16 MiB is still copied completely");
    using(var huge=new FileStream(file,FileMode.Create,FileAccess.Write)){huge.SetLength(64L*1024*1024+1);}
+   Check(ServerLaunchTranslations.Build(e,new[]{"B42ModTrans_CN"}).Count==0,"legacy builder declines an over-capacity single source without a partial output");
    LaunchProfiles.Stage(e,request);
-   Check(LaunchProfiles.Pending(e)&&SaveProfiles.DefaultMods(File.ReadAllBytes(e.Mods)).Contains("B42ModTrans_CN"),"large optional translation still stages the server request with its original enabled mod");
+   Check(LaunchProfiles.Pending(e)&&File.ReadAllBytes(e.Mods).SequenceEqual(original)&&!e.LiveSession.EnabledIds.Any(ServerLaunchTranslations.IsOverlay),"large optional translation still stages the server request with its original enabled mod");
    Check(!Directory.Exists(ServerLaunchTranslations.Root(e,"B42ModTrans_CN"))&&!File.ReadAllText(e.Mods).Contains("OZLServerTranslations_"),"capacity fallback never creates an incomplete derived translation mod");
    LaunchProfiles.Recover(e,true);Check(File.ReadAllBytes(e.Mods).SequenceEqual(original)&&!LaunchProfiles.Pending(e),"native-mod fallback recovers the exact original defaults");
    Put(file,content);

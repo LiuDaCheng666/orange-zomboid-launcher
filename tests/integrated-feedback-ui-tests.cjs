@@ -12,8 +12,8 @@ const {setup,route,chromium}=require('../Orange3DTool/Web/experience-ui-tests.cj
   assert.deepEqual(await page.locator('nav .active').evaluateAll(nodes=>nodes.map(n=>n.dataset.page)),['feedback'],'feedback has its own active navigation');
   assert.equal(await page.locator('#secondary-navigation').innerText(),'','feedback does not show game tools');
   await route(page,'mods');await page.waitForFunction(()=>orange.state.modCatalog&&!orange.state.loading.modCatalog);
-  assert.deepEqual(await page.evaluate(()=>sent.filter(m=>m.action==='modCatalog').at(-1).payload),{},'ordinary catalog reads use the display cache');
-  await page.locator('[data-profiles-refresh=modProfiles]').click();await page.waitForFunction(()=>sent.filter(m=>m.action==='modCatalog').at(-1)?.payload.refresh===true);
+  assert.deepEqual(await page.evaluate(()=>sent.filter(m=>m.action==='configurationRequest'&&m.payload.action==='modCatalog'&&m.payload.id==='launcher').at(-1).payload.payload),{},'ordinary catalog reads use the display cache');
+  await page.locator('[data-profiles-refresh=modProfiles]').click();await page.waitForFunction(()=>sent.filter(m=>m.action==='configurationRequest'&&m.payload.action==='modCatalog'&&m.payload.id==='launcher').at(-1)?.payload.payload.refresh===true);
   assert.deepEqual(errors,[]);console.log('PASS actual feedback navigation and explicit catalog refresh integration');
  }finally{await page.close();}
 }finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

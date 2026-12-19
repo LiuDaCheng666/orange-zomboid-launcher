@@ -31,6 +31,8 @@ test('a pending background thumbnail does not stop a server launch',async page=>
  const button=page.locator('[data-profile-launch="server"]').first();
  assert.equal(await button.isEnabled(),true);
  await button.click();
+ assert.equal(await page.evaluate(()=>sent.some(row=>row.action==='profileLaunch')),false);
+ await page.locator('[data-server-components-choice="follow-server"]').click();
  await page.waitForFunction(()=>sent.some(row=>row.action==='profileLaunch'));
  assert.equal(await page.evaluate(()=>sent.filter(row=>row.action==='profileLaunch').length),1);
 });

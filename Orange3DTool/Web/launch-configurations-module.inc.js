@@ -139,6 +139,8 @@ const launchConfigurationUi = (() => {
     const row = model.list?.configurations.find((r) => r.id === id);
     model.selected = row;
     model.cover = null;
+    if(id==='steam')void libraryUi.refreshForceRecovery();
+    else libraryUi.resetForce();
     if (!row?.available) return;
     const [statusResult,memoryResult]=await Promise.allSettled([ownerRequest(id,"status"),ownerRequest(id,"memoryGet")]);
     if(epoch!==model.epoch||id!==selectedId())return;
@@ -185,6 +187,7 @@ const launchConfigurationUi = (() => {
     model.modWorkspaces ||= new Map();model.modWorkspaces.set(oldId,Object.fromEntries(draftKeys.map(key=>[key,state[key]])));
     model.selecting = id;
     libraryUi.invalidateJavaComponents();
+    libraryUi.resetForce();
     model.selected = model.list?.configurations.find((row) => row.id === id);
     model.cover = null;
     render();
@@ -261,7 +264,7 @@ const launchConfigurationUi = (() => {
     container.innerHTML = previousHome();
     const display = selectedDisplay(), { row, cover, memory, version, components } = display;
     container.querySelector(".launch-config").innerHTML =
-      `<label for="launch-configuration-select">启动配置</label><select id="launch-configuration-select" ${!model.list ? "disabled" : ""}>${(model.list?.configurations || [{ id: "launcher", name: "启动器配置", kind: "builtin" }]).map((r) => `<option value="${esc(r.id)}" ${r.id === selectedId() ? "selected" : ""}>${esc(r.name)} · ${kind(r)}${r.version ? " · " + esc(r.id === selectedId() ? version : r.version) : ""}${r.available === false ? " · 版本不可用" : ""}</option>`).join("")}</select><p data-configuration-description>${esc(description(row))}</p>${row?.available === false ? '<p class="status-warning">' + esc(row.message) + "</p>" : ""}${model.error ? '<p class="status-warning">' + esc(model.error) + "</p>" : ""}<div class="actions"><button data-configuration-create>新建配置</button><button data-configuration-edit ${!row ? "disabled" : ""}>编辑配置</button><button data-configuration-reload>重新读取</button>${row?.id === "steam" ? "<button data-configuration-steam>接管 Steam 配置</button><button data-force-takeover>强制接管</button>" : ""}</div>`;
+      `<label for="launch-configuration-select">启动配置</label><select id="launch-configuration-select" ${!model.list ? "disabled" : ""}>${(model.list?.configurations || [{ id: "launcher", name: "启动器配置", kind: "builtin" }]).map((r) => `<option value="${esc(r.id)}" ${r.id === selectedId() ? "selected" : ""}>${esc(r.name)} · ${kind(r)}${r.version ? " · " + esc(r.id === selectedId() ? version : r.version) : ""}${r.available === false ? " · 版本不可用" : ""}</option>`).join("")}</select><p data-configuration-description>${esc(description(row))}</p>${row?.available === false ? '<p class="status-warning">' + esc(row.message) + "</p>" : ""}${model.error ? '<p class="status-warning">' + esc(model.error) + "</p>" : ""}<div class="actions"><button data-configuration-create>新建配置</button><button data-configuration-edit ${!row ? "disabled" : ""}>编辑配置</button><button data-configuration-reload>重新读取</button>${row?.id === "steam" ? `<button data-configuration-steam>接管 Steam 配置</button><button data-force-takeover ${state.status?.running||libraryUi.model.working||model.selecting||state.launchAttempt?"disabled":""}>强制接管</button>` : ""}</div>`;
     const summary = container.querySelector("[data-current-config]");
     summary.textContent = cover
       ? `${memory ? memory.currentGiB + " GiB Java 堆" : "内存待读取"} · ${components.length} 个组件 · ${version}`
@@ -294,18 +297,8 @@ const launchConfigurationUi = (() => {
           esc(row?.name) +
           "</p>",
       );
-    if (
-      row?.id === "steam" &&
-      (libraryUi.model.forceResult || libraryUi.model.forceError)
-    )
-      container.insertAdjacentHTML(
-        "beforeend",
-        '<section class="card section" data-configuration-steam-result><h3>Steam 配置接管结果</h3><p>' +
-          esc(
-            libraryUi.model.forceResult?.message || libraryUi.model.forceError,
-          ) +
-          "</p></section>",
-      );
+    if (row?.id === "steam")
+      container.querySelector(".launch-target").insertAdjacentHTML("afterend", libraryUi.forcePanel());
     return container.innerHTML;
   };
   function jobsMarkup() {

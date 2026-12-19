@@ -1,4 +1,5 @@
 using System;using System.IO;using System.IO.Compression;using System.Linq;using System.Text;using System.Collections.Generic;using System.Threading;using System.Web.Script.Serialization;
+using Directory=PZ3D.SnapshotFileSystem.Directories;
 namespace PZ3D {
  static class LiveModDiscovery {
   internal const string BuddyHash="eb79b9876332010733a8e0d7ce4fe0377846059a9e28859029e2a0fb449f6cf2";
@@ -6,7 +7,7 @@ namespace PZ3D {
   static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
   static string Record(string key,params string[] values){return key+string.Concat(values.Select(v=>"\t"+Convert.ToBase64String(Utf8.GetBytes(v))))+"\n";}
   internal static string[] MergeOrder(string[] ordinary,HashSet<string> required,string[] anchors){var result=ordinary.Distinct().ToList();int cursor=0;foreach(string raw in anchors){string id=raw.TrimStart('\\');int existing=result.FindIndex(x=>x.TrimStart('\\')==id);if(existing>=0)cursor=Math.Max(cursor,existing+1);else if(required.Contains(id))result.Insert(cursor++,id);}return result.ToArray();}
-  internal static byte[] BuddyBytes(string file){LauncherMaintenance.NoReparse(file);if(!File.Exists(file)||new FileInfo(file).Length>33554432)throw new IOException("Buddy 运行文件缺失。");byte[] bytes=File.ReadAllBytes(file);if(LauncherComponents.Hash(bytes)!=BuddyHash)throw new IOException("当前独立启动支持已核实的 Buddy 2.3.4，请选择对应组件来源。");return bytes;}
+  internal static byte[] BuddyBytes(string file){LauncherMaintenance.NoReparse(file);if(!SnapshotFileSystem.Files.Exists(file)||new SnapshotFileSystem.Info(file).Length>33554432)throw new IOException("Buddy 运行文件缺失。");byte[] bytes=SnapshotFileSystem.Files.ReadAllBytes(file);if(LauncherComponents.Hash(bytes)!=BuddyHash)throw new IOException("当前独立启动支持已核实的 Buddy 2.3.4，请选择对应组件来源。");return bytes;}
   static void VerifyAgent(byte[] bytes){if(bytes==null||bytes.Length==0||bytes.Length>33554432)throw new IOException("启动器实时隔离组件缺失。");using(var stream=new MemoryStream(bytes))using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){if(zip.GetEntry("ozl/environment/LiveEnvironmentAgent.class")==null||zip.GetEntry("ozl/environment/LiveEnvironmentManifest.class")==null)throw new IOException("启动器实时隔离组件不完整。");}}
   internal static Session Prepare(LauncherComponents components,SaveProfiles.Entry[] ordinaryCatalog,CancellationToken token){return Prepare(components,BundledAssets.ReadOwnAsset("OrangeLive.jar"),ordinaryCatalog,token,null);}
   // bridgeRoot must be a session-owned root inside this context; caller owns its nonce/cleanup.
@@ -25,7 +26,7 @@ namespace PZ3D {
     string buddyPath=Path.Combine(session,"ZombieBuddy.jar");if(buddy!=null){LauncherComponents.Atomic(buddyPath,buddy);body.Append(Record("buddy",buddyPath,BuddyHash));}
     var json=new JavaScriptSerializer();LauncherComponents.Atomic(Path.Combine(config,"config.json"),Utf8.GetBytes("{\"trusted_authors\":[],\"preload_mods\":{},\"auto_fix_mod_order\":false,\"fix_approval_dialog_cursor\":false}"));LauncherComponents.Atomic(Path.Combine(config,"mod_approvals.json"),Utf8.GetBytes(json.Serialize(new{formatVersion=2,mods=rows.Where(r=>r.Jar!=null&&r.Id!="ZombieBuddy").Select(r=>new{id=r.Id,jar_hash=r.Sha256,decision=true}).ToArray()})));
     string manifest=Path.Combine(session,"live.manifest");byte[] manifestBytes=Utf8.GetBytes(body.ToString());LauncherComponents.Atomic(manifest,manifestBytes);string hash=LauncherComponents.Hash(manifestBytes);var arguments=new List<string>{"-Dozl.live.manifest="+manifest,"-Dozl.live.sha256="+hash,"-javaagent:"+agent};if(buddy!=null){arguments.Add("-Dzb.config_dir="+config);arguments.Add(BuddyLaunchArguments.InteractiveAgent(buddyPath));}components.RequireCurrent(capture);token.ThrowIfCancellationRequested();return new Session{ForcedChinese=forceChinese,Directory=session,Manifest=manifest,ManifestHash=hash,Warnings=plan==null?new string[0]:plan.errors.Concat(plan.warnings).Concat(plan.violations).Distinct().ToArray(),VmArguments=arguments.ToArray(),EnabledIds=enabled,SelectedRoots=rows.Select(r=>r.SourceRoot).Concat(forceChinese?new[]{chineseRoot}:new string[0]).Concat(bridgeRoot==null?new string[0]:new[]{bridgeRoot}).ToArray()};
-   }catch{LauncherMaintenance.NoReparse(session);System.IO.Directory.Delete(session,true);throw;}
+   }catch{LaunchProfiles.RemoveOwnedDirectory(c,session,"live-");throw;}
   }
  }
 }

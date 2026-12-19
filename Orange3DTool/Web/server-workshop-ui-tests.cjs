@@ -10,7 +10,21 @@ async function boundary(page){await page.evaluate(()=>{
  if(m.action==='serverWorkshopCancel'){job={...job,revision:5,state:'cancelled',message:'已取消'};data=job;}
  queueMicrotask(()=>reply({data:{id:m.id,ok:true,data:structuredClone(data)}}));};
  });}
-const tests=[{name:'server manifest imports explicitly and preparation stays navigable with truthful stale-safe progress',fn:async browser=>{
+const tests=[{name:'server card retains one working mod manifest action after automatic and manual metric refresh',fn:async browser=>{
+ const {page,errors}=await setup(browser);
+ try{
+  await boundary(page);await route(page,'servers');
+  const manifest=page.locator('[data-server-card="demo"] [data-server-workshop="demo"]');
+  await page.waitForFunction(()=>orange.state.serverQueries.demo?.players===8);
+  assert.equal(await manifest.count(),1,'automatic query must keep the mod list button on its server card');
+  await page.locator('[data-server-query="demo"]').click();
+  await page.waitForFunction(()=>sent.filter(m=>m.action==='serverQuery').length>=2);
+  assert.equal(await manifest.count(),1,'manual query must not remove or duplicate the action');
+  await manifest.click();await page.locator('[data-server-workshop-item="123"]').waitFor();
+  assert.equal(await page.evaluate(()=>sent.filter(m=>m.action==='serverWorkshopGet').length),1);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+}},{name:'server manifest imports explicitly and preparation stays navigable with truthful stale-safe progress',fn:async browser=>{
  const {page,errors}=await setup(browser);await boundary(page);await route(page,'servers');await page.locator('[data-server-workshop="demo"]').click();await page.waitForSelector('[data-server-workshop-item="123"]');assert.match(await page.locator('#server-workshop-panel').innerText(),/连接记录/);assert.match(await page.locator('#server-workshop-panel').innerText(),/2 个工坊项目 · 本地已有 1 个/);assert.equal(await page.evaluate(()=>sent.some(m=>m.action==='serverWorkshopPrepare')),false);
  await page.locator('#server-workshop-panel summary').click();await page.locator('#server-workshop-import').fill('WorkshopItems=123;456');await page.locator('[data-server-workshop-import]').click();assert.equal((await page.evaluate(()=>sent.find(m=>m.action==='serverWorkshopImport').payload)).confirmed,true);await page.waitForFunction(()=>orange.state.serverWorkshopManifest.source==='imported');
  await page.locator('[data-server-workshop-prepare]').click();assert.equal(await page.evaluate(()=>sent.some(m=>m.action==='serverWorkshopPrepare')),false);await page.locator('#confirm-yes').click();await page.waitForSelector('[data-server-workshop-progress]');assert.equal(await page.locator('[data-server-workshop-progress] progress').getAttribute('value'),null);

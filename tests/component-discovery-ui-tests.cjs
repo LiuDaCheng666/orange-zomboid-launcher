@@ -1,7 +1,25 @@
 const assert=require('node:assert/strict');
-const {setup,route,chromium}=require('../Orange3DTool/Web/experience-ui-tests.cjs');
-(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{const {page,errors}=await setup(browser);try{
- await page.evaluate(()=>{const original=chrome.webview.postMessage;window.discoveryCalls=[];chrome.webview.postMessage=m=>{if(m.action.startsWith('javaComponents')){discoveryCalls.push(m);const data=m.action==='javaComponentsInstall'?{status:'selectionRequired',message:'请选择要启用的子模组',rows:[{token:'new-standard-java',modId:'NewAuthorMod',name:'作者新扩展',packageName:'author.newmod',workshopId:'999123',sourceKind:'workshop',jarState:'present',enabled:false,canEnable:true,requires:[],conflicts:[],limitations:[]}],warnings:[]}:m.action==='javaComponentsRecovery'?{pending:false}:{stamp:'all',rows:[],warnings:[]};queueMicrotask(()=>emitNative({id:m.id,ok:true,data}));return;}original(m);};});
- await route(page,'components');await page.locator('[data-component-discover]').click();await page.locator('#workshop-component-dialog[open]').waitFor();await page.locator('#component-workshop-id').fill('https://steamcommunity.com/sharedfiles/filedetails/?id=999123');await page.locator('[data-component-download]').click();
- await page.getByRole('heading',{name:'作者新扩展',exact:true}).waitFor();assert.deepEqual(await page.evaluate(()=>discoveryCalls.find(m=>m.action==='javaComponentsInstall').payload),{id:'999123',confirmed:true});assert.equal(await page.locator('#workshop-component-dialog').count(),0);assert.equal(await page.locator('#confirm[open]').count(),0);assert.equal(await page.locator('[data-java-component=new-standard-java] [data-java-component-action=enable]').count(),1,'standard metadata yields existing safe explicit enable action');assert.equal(await page.evaluate(()=>sent.some(m=>m.action==='javaSave')||discoveryCalls.some(m=>m.action==='javaComponentsApply')),false,'bundle selection never enables every variant');assert.deepEqual(errors,[]);console.log('PASS single installation submit -> native workflow -> per-row bundle choice');
-}finally{await page.close();}}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
+const {run,route,workflow,calls,writes,confirmDownload,downloaded}=require('./java-workflow-fixture.cjs');
+run(async page=>{
+ const id='999123';
+ await workflow(page,id,[{id:'NewAuthorMod',name:'作者新扩展'},{id:'NewAuthorModLite',name:'作者轻量版'}]);
+ await route(page,'components');
+ await page.locator('[data-page="workshop"]:visible').first().click();
+ await page.locator('#workshop-query').fill('作者新扩展');
+ await page.locator('[data-workshop-search]').click();
+ await page.waitForFunction(()=>workflowCalls.some(m=>m.action==='steamSearch'&&m.payload.query==='作者新扩展'));
+ await confirmDownload(page,id);await downloaded(page,id);
+ const downloads=await calls(page,'steamDownload');
+ assert.equal(downloads.length,1);
+ assert.equal(downloads[0].owner,'launcher');
+ assert.deepEqual(downloads[0].payload,{id,confirmed:true});
+ const available=page.locator('#profile-mod-available');
+ assert.match(await available.innerText(),/作者新扩展/);
+ const choice=available.locator('[data-mod-membership="NewAuthorMod"]');
+ assert.equal(await choice.isEnabled(),true);
+ await choice.check();
+ assert.equal(await available.locator('[data-mod-membership="NewAuthorModLite"]').isChecked(),false);
+ assert.deepEqual(await page.locator('#profile-mod-catalog [data-mod-row]').evaluateAll(rows=>rows.map(r=>r.dataset.modRow)),['NewAuthorMod']);
+ assert.deepEqual(await writes(page),[],'choosing a variant edits the draft only');
+ console.log('PASS workshop search and one confirmed download discover both variants without enabling or trusting either');
+}).catch(error=>{console.error(error);process.exitCode=1;});

@@ -35,8 +35,8 @@ namespace PZ3D {
    foreach(var item in files){
     if(checkpoint!=null)checkpoint();
     LauncherMaintenance.NoReparse(item.Key);
-    if(item.Value==null){if(System.IO.File.Exists(item.Key))throw Changed();continue;}
-    using(var input=new FileStream(item.Key,FileMode.Open,FileAccess.Read,FileShare.Read)){
+    if(item.Value==null){if(SnapshotFileSystem.Files.Exists(item.Key))throw Changed();continue;}
+    using(var input=new SnapshotFileSystem.Stream(item.Key,FileMode.Open,FileAccess.Read,FileShare.Read)){
      if(input.Length!=item.Value.Length)throw Changed();
      var bytes=new byte[item.Value.Length];int offset=0,count;
      while(offset<bytes.Length&&(count=input.Read(bytes,offset,bytes.Length-offset))>0)offset+=count;
@@ -46,7 +46,7 @@ namespace PZ3D {
    foreach(var item in directories){
     if(checkpoint!=null)checkpoint();
     LauncherMaintenance.NoReparse(item.Key);
-    var entries=System.IO.Directory.Exists(item.Key)?System.IO.Directory.EnumerateDirectories(item.Key).Take(item.Value.Length+1).OrderBy(p=>p,StringComparer.OrdinalIgnoreCase).ToArray():new string[0];
+    var entries=SnapshotFileSystem.Directories.Exists(item.Key)?SnapshotFileSystem.Directories.EnumerateDirectories(item.Key).Take(item.Value.Length+1).OrderBy(p=>p,StringComparer.OrdinalIgnoreCase).ToArray():new string[0];
     if(!item.Value.SequenceEqual(entries,StringComparer.OrdinalIgnoreCase))throw Changed();
    }
    foreach(var check in checks){if(checkpoint!=null)checkpoint();check();}
@@ -60,13 +60,13 @@ namespace PZ3D {
   internal Action<string,long> Checkpoint;
   internal void Capture(){Evidence=new LaunchReadSet();}
   internal void Expect(Action check){if(Evidence!=null)Evidence.Expect(check);}
-  internal void ObserveMissing(string path){if(Evidence!=null&&!File.Exists(path))Evidence.File(path,null);}
+  internal void ObserveMissing(string path){if(Evidence!=null&&!SnapshotFileSystem.Files.Exists(path))Evidence.File(path,null);}
   public LaunchReadBudget(long maximumBytes):this(maximumBytes,4096){}
   internal LaunchReadBudget(long maximumBytes,int maximumDirectories){if(maximumBytes<0||maximumDirectories<0)throw new ArgumentOutOfRangeException("maximumBytes");remainingBytes=maximumBytes;remainingDirectories=maximumDirectories;}
   internal void Unknown(){Incomplete=true;}
   internal void Charge(long bytes,long maximum=long.MaxValue){if(Checkpoint!=null)Checkpoint(null,0);if(bytes<0||bytes>maximum){Incomplete=true;throw new IOException("预检文件超出大小限制。");}if(bytes>remainingBytes){Incomplete=true;throw new Exhausted();}remainingBytes-=bytes;}
-  internal string[] Directories(string path){try{if(Checkpoint!=null)Checkpoint(null,0);LauncherMaintenance.NoReparse(path);if(!Directory.Exists(path)){if(Evidence!=null)Evidence.Directory(path,new string[0]);return new string[0];}var result=Directory.EnumerateDirectories(path).Select(directory=>{if(Checkpoint!=null)Checkpoint(null,0);return directory;}).Take(remainingDirectories+1).ToArray();if(result.Length>remainingDirectories){remainingDirectories=0;throw new IOException("预检目录超出累计数量上限。");}remainingDirectories-=result.Length;if(Evidence!=null)Evidence.Directory(path,result);return result;}catch{Incomplete=true;throw;}}
-  internal byte[] Read(string path,int maximum){try{if(Checkpoint!=null)Checkpoint(null,0);LauncherMaintenance.NoReparse(path);if(!File.Exists(path)){if(Evidence!=null)Evidence.File(path,null);return null;}using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){Charge(input.Length,maximum);if(Checkpoint!=null)Checkpoint(path,input.Length);var bytes=new byte[(int)input.Length];int offset=0,count;while(offset<bytes.Length&&(count=input.Read(bytes,offset,bytes.Length-offset))>0){offset+=count;if(Checkpoint!=null)Checkpoint(null,0);}if(offset!=bytes.Length)throw new IOException("预检文件读取未完成。");if(Evidence!=null)Evidence.File(path,bytes);return bytes;}}catch{Incomplete=true;throw;}}
+  internal string[] Directories(string path){try{if(Checkpoint!=null)Checkpoint(null,0);LauncherMaintenance.NoReparse(path);if(!SnapshotFileSystem.Directories.Exists(path)){if(Evidence!=null)Evidence.Directory(path,new string[0]);return new string[0];}var result=SnapshotFileSystem.Directories.EnumerateDirectories(path).Select(directory=>{if(Checkpoint!=null)Checkpoint(null,0);return directory;}).Take(remainingDirectories+1).ToArray();if(result.Length>remainingDirectories){remainingDirectories=0;throw new IOException("预检目录超出累计数量上限。");}remainingDirectories-=result.Length;if(Evidence!=null)Evidence.Directory(path,result);return result;}catch{Incomplete=true;throw;}}
+  internal byte[] Read(string path,int maximum){try{if(Checkpoint!=null)Checkpoint(null,0);LauncherMaintenance.NoReparse(path);if(!SnapshotFileSystem.Files.Exists(path)){if(Evidence!=null)Evidence.File(path,null);return null;}using(var input=new SnapshotFileSystem.Stream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){Charge(input.Length,maximum);if(Checkpoint!=null)Checkpoint(path,input.Length);var bytes=new byte[(int)input.Length];int offset=0,count;while(offset<bytes.Length&&(count=input.Read(bytes,offset,bytes.Length-offset))>0){offset+=count;if(Checkpoint!=null)Checkpoint(null,0);}if(offset!=bytes.Length)throw new IOException("预检文件读取未完成。");if(Evidence!=null)Evidence.File(path,bytes);return bytes;}}catch{Incomplete=true;throw;}}
  }
  static class LaunchPreflight {
   static LaunchPreflightItem Item(string id,string status,string title,string message,string route,string[] details=null,bool canAutoSort=false){return new LaunchPreflightItem{id=id,status=status,title=title,message=message,route=route,details=(details??new string[0]).Select(s=>s.Length<=512?s:s.Substring(0,512)).Distinct(StringComparer.Ordinal).Take(100).ToArray(),canAutoSort=canAutoSort};}

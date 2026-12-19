@@ -31,6 +31,7 @@ public final class LiveEnvironmentManifest {
   }
   return new int[]{42,0,0,0};
  }
+ boolean needsCallbackSourceCheck(){return Arrays.equals(gameVersion,new int[]{42,23,0,0});}
  private static int[] version(String name){
   if(!VERSION.matcher(name).matches())return null;
   String[] parts=name.split("\\.");int[] result=new int[4];

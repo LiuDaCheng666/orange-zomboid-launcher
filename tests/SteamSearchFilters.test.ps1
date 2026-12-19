@@ -8,7 +8,8 @@ $refs=@('System.Web.Extensions.dll','System.Windows.Forms.dll','System.Drawing.d
 $sdk=Join-Path $repo 'Dependencies/WebView2/lib/net462'
 $refs+="/reference:$sdk/Microsoft.Web.WebView2.Core.dll"
 $refs+="/reference:$sdk/Microsoft.Web.WebView2.WinForms.dll"
-& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /utf8output /target:exe /main:PZ3D.SteamSearchFilters "/out:$bin/Test.exe" $refs $sources
+& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /utf8output /target:exe "/win32manifest:$repo/Orange3DTool/app.manifest" /main:PZ3D.SteamSearchFilters "/out:$bin/Test.exe" $refs $sources
 if($LASTEXITCODE -ne 0){throw 'Steam filter fixture compilation failed'}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LauncherFixture.exe.config') -Destination ("$bin/Test.exe"+'.config')
 & "$bin/Test.exe"
 if($LASTEXITCODE -ne 0){throw 'Steam filter regression failed'}

@@ -95,6 +95,47 @@ test('successful explicit reread restores its cached list row and clears only th
  await fixture(page);await open(page);await page.evaluate(()=>{orange.state.saves={...orange.state.saves,saves:orange.state.saves.saves.filter(row=>row.id!=='Sandbox/Test'),warnings:['Sandbox/Test：之前的配置格式无效','Sandbox/Other：保留其他读取问题']};});await page.locator('[data-save-reread]').click();await page.waitForFunction(()=>!orange.state.loading.saveDetail);await page.locator('[data-save-editor-back]').click();assert.equal(await page.locator('[data-save-open="Sandbox/Test"]').count(),1);assert.equal(await page.getByText('Sandbox/Test：之前的配置格式无效',{exact:true}).count(),0);assert.equal(await page.getByText('Sandbox/Other：保留其他读取问题',{exact:true}).count(),1);
 });
 
+test('long dependent save lists remain editable beside a status warning on compact and desktop windows',async page=>{
+ await fixture(page);await open(page);
+ await page.locator('[data-mod-down="SaveMod0000"]').click();
+ await page.evaluate(()=>orange.acceptStatus({...orange.state.status,configStamp:'other-writer'}));
+ await page.locator('#notice').waitFor();
+ assert.match(await page.locator('#notice').innerText(),/外部配置状态已变化/);
+ for(const size of [{width:733,height:507},{width:1366,height:768}]){
+  await page.setViewportSize(size);await settle(page);
+  await page.locator('main').evaluate(e=>e.scrollTop=0);
+  await page.screenshot({path:path.join(out,'save-warning-'+size.width+'.png')});
+  if(size.width===733){
+   await page.locator('#notice').hover();await page.mouse.wheel(0,500);
+   await page.waitForFunction(()=>document.querySelector('main').scrollTop>0);
+  }
+  await page.waitForFunction(()=>document.querySelector('[data-save-write]').getBoundingClientRect().bottom<=innerHeight);
+  await page.screenshot({path:path.join(out,'save-action-'+size.width+'.png')});
+  const metrics=await page.locator(available+','+enabled).evaluateAll(lists=>lists.map(e=>{
+   const rect=e.getBoundingClientRect();
+   return {height:e.clientHeight,rows:e.children.length,visible:[...e.children].filter(row=>{
+    const r=row.getBoundingClientRect();return r.top>=rect.top-1&&r.bottom<=rect.bottom+1&&r.bottom<=innerHeight;
+   }).length};
+  }));
+  console.log('Save list geometry',JSON.stringify({size,metrics}));
+  assert.deepEqual(metrics.map(m=>m.rows),[400,123]);
+  assert.ok(metrics.every(m=>m.visible>=(size.width===733?2:6)),JSON.stringify(metrics));
+  assert.equal(await page.locator('main').evaluate(e=>e.scrollWidth>e.clientWidth),false);
+ }
+ await page.setViewportSize({width:733,height:507});
+ await page.locator('#save-enabled-search').fill('0001');
+ await page.locator('[data-mod-remove="SaveMod0001"]').click();
+ await page.locator('#save-enabled-search').fill('');
+ assert.equal((await ids(page,enabled)).length,122);
+ await page.locator('#save-mod-search').fill('0001');
+ await page.locator('[data-save-mod-membership="SaveMod0001"]').check();
+ assert.equal((await ids(page,enabled)).at(-1),'SaveMod0001');
+ await page.locator('[data-save-write]').click();
+ await page.waitForFunction(()=>!orange.state.saveSaving&&!orange.state.saveDirty);
+ assert.equal(await page.evaluate(()=>fx.saveRows['Sandbox/Test'].at(-1)),'SaveMod0001');
+ await page.locator('[data-save-editor-back]').click();await page.locator('[data-save-open="Sandbox/Test"]').waitFor();
+});
+
 test('multiplayer remains read only and author RGB cannot make local introductions invisible in light theme',async page=>{
  await fixture(page);await open(page,'Multiplayer/ReadOnly');assert.equal(await page.locator('[data-save-write]').isDisabled(),true);assert.equal(await page.locator('[data-save-mod-membership]:enabled').count(),0);assert.equal(await page.locator('[data-mod-drag]:enabled').count(),0);
  await page.locator('[data-save-editor-back]').click();await open(page);await page.evaluate(()=>{document.documentElement.classList.add('light');orange.state.status.theme='light';});await page.locator('#save-mod-search').fill('0000');

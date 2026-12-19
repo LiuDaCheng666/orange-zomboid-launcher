@@ -7,6 +7,8 @@ async function setup(browser,options={}){
  const coverFolder=process.env.OZL_TEST_COVERS_DIR||path.join(__dirname,'author-covers');
  const covers=Object.fromEntries((fs.existsSync(coverFolder)?fs.readdirSync(coverFolder):[]).filter(n=>n.endsWith('.jpg')).map(n=>[n.slice(0,-4),'data:image/jpeg;base64,'+fs.readFileSync(path.join(coverFolder,n)).toString('base64')]));
  if(options.capture&&process.env.OZL_CAPTURE_BUDDY_ICON&&fs.existsSync(process.env.OZL_CAPTURE_BUDDY_ICON))covers['3619862853']='data:image/png;base64,'+fs.readFileSync(process.env.OZL_CAPTURE_BUDDY_ICON).toString('base64');
+ // Exercise the local-image path even when private author artwork isn't present.
+ if(options.localCover) covers['3809306528']='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZyAAAAAASUVORK5CYII=';
  const page=await browser.newPage({viewport:{width:1440,height:900}});page.setDefaultTimeout(4000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  if(options.clock)await page.clock.install();
@@ -16,7 +18,10 @@ async function setup(browser,options={}){
   const components=[['buddy','ZombieBuddy','3619862853','Java 模组加载支持，保留原生启动方式。'],['viewpoint','Project Viewpoint','3809306528','在第一人称与第三人称之间自由切换。'],['chinese','老余汉化 · JAVA 版','3810637496','独立中文支持，也适用于原版游戏。'],['models','6244 3D Models','3810302175','为物件带来细致的立体模型。'],['shoot','Shoot to Thrill','3813032735','作者枪械与多人联机支持。'],['surface','Surface Fix','3814398576','修复 Viewpoint 表面显示。']].map(([id,title,item,description],i)=>({id,title,item,description,optional:i>2,downloaded:options.missing?false:i<3,configured:options.missing?false:i<3,version:i===0?'未声明':i===1?'0.6.3':'2026.10',runtimeState:'下次启动生效',sourceState:'same',sourceFingerprint:'已核对本地来源',compatibility:i===2?'可独立使用':'Build 42',warning:''}));
   for(const c of components){if(c.id==='buddy')c.version='2.3.4';if(c.id==='viewpoint')c.version='0.1.6.1';if(c.id==='chinese')c.version='1.19.0';}
   components.find(c=>c.id==='chinese').description='为 Viewpoint 等 Java 模组提供简体中文，可独立于 3D 安装。';
-  window.demoStatus={validGame:options.validGame!==false,running:false,theme:options.theme||'dark',gamePath:'示例游戏目录',gameVersion:{value:'42.21.0',warning:''},configStamp:'demo',components,task:{active:false},launch:{pending:false},buddyRecovery:{pending:false}};
+  for(const c of components){
+   c.canEnable=true;c.canDisable=true;c.canUninstall=c.downloaded;
+  }
+  window.demoStatus={configurationId:'launcher',configurationName:'启动器配置',validGame:options.validGame!==false,running:false,theme:options.theme||'dark',gamePath:'示例游戏目录',gameVersion:{value:'42.21.0',warning:''},configStamp:'demo',components,task:{active:false},launch:{pending:false},buddyRecovery:{pending:false}};
   const mods=[['survival','生存工具箱','日常制作与整理工具'],['map','河畔探索地图','一段新的探索路线'],['furniture','温暖的家','室内家具与装饰']].map(([id,title,description])=>({id,title,name:title,description,author:'工坊原作者',version:'Build 42',source:'workshop',item:'',workshopId:'',cover:'',require:[],requires:[],loadAfter:[],loadBefore:[],conflicts:[],componentManaged:false,conflict:false,map:id==='map'}));
   const saves=[{id:'Sandbox/demo',name:'河畔的第 28 天',mode:'Sandbox',modifiedUtc:'2026-10-22T12:00:00Z',modCount:3,editable:true},{id:'Sandbox/cabin',name:'林间小屋',mode:'Sandbox',modifiedUtc:'2026-10-20T12:00:00Z',modCount:2,editable:true}];
   const servers=[{id:'demo',name:'橘子镇 · 合作生存',host:'play.example.invalid',port:16261,queryPort:16262,username:'',hasUserPassword:false,hasServerPassword:false,useSteamRelay:false,description:'慢节奏探索，共同建造安全屋。示例连接，不会发起网络请求。'}];
@@ -36,8 +41,9 @@ async function setup(browser,options={}){
      break;
     case'coreUpdateCancel':data={...core,revision:3,state:'Cancelled'};break;
     case'coreUpdateDownload':data={...core,revision:5,state:'Downloading',latestVersion:'1.2.1',taskId:'a'.repeat(32)};break;
-    case'componentsAction':{const c=components.find(x=>x.id===m.payload.component);if(c){c.configured=m.payload.operation!=='uninstall';c.downloaded=true;}break;}
-    case'modCatalog':data={mods:options.catalogRows?Array.from({length:options.catalogRows},(_,i)=>({...mods[i%mods.length],id:'catalog-'+i})): [...mods,...components.filter(c=>options.covers[c.item]).map(c=>({id:c.id,title:c.title,name:c.title,author:'工坊原作者',description:c.description,version:c.version,item:c.item,workshopId:c.item,cover:options.covers[c.item],requires:[],require:[],conflicts:[],componentManaged:true,conflict:false,map:false}))],warnings:[]};break;
+    case'componentsAction':{const c=components.find(x=>x.id===m.payload.component);if(c){c.configured=!['uninstall','disable'].includes(m.payload.operation);c.downloaded=true;c.canUninstall=m.payload.operation!=='uninstall';}break;}
+    case'updatesGet':data={items:components.map(c=>({item:c.item,state:c.id==='chinese'?'available':'same',local:'1',remote:c.id==='chinese'?'2':'1'}))};break;
+    case'modCatalog':data={mods:options.catalogRows?Array.from({length:options.catalogRows},(_,i)=>({...mods[i%mods.length],id:'catalog-'+i})): [...mods,...components.filter(c=>options.covers[c.item]).map(c=>({id:({buddy:'ZombieBuddy',viewpoint:'Viewpoint',models:'PZVoxelStudioViewpoint',chinese:'LaoYuTranslationJava'})[c.id]||c.id,title:c.title,name:c.title,author:'工坊原作者',description:c.description,version:c.version,item:c.item,workshopId:c.item,cover:options.covers[c.item],requires:[],require:[],conflicts:[],componentManaged:true,conflict:false,map:false}))],warnings:[]};break;
     case'modProfiles':data={stamp:'mods',profiles:[{id:'relax',name:'轻量探索',modCount:3,updated:'2026-10-22'}],activeMods:['survival','map']};break;
     case'modProfileGet':data={id:'relax',name:'轻量探索',stamp:'mods',mods:['survival','map']};break;
     case'savesList':data={saves,warnings:[]};break;
@@ -58,7 +64,7 @@ async function setup(browser,options={}){
   }}};
  },{...options,covers});
  await page.goto('file:///'+path.resolve(__dirname,'index.html').replaceAll('\\','/')+(options.hash||''));
- await page.waitForFunction(()=>orange.state.status);return {page,errors};
+ await page.waitForFunction(()=>orange.state.status&&orange.launchConfigurationUi.model.cover);return {page,errors};
 }
 async function route(page,name){await page.evaluate(n=>location.hash=n,name);await page.waitForFunction(n=>orange.state.route===n,name);await page.waitForTimeout(60);}
 module.exports={setup,route,routes,chromium};

@@ -9,10 +9,30 @@ public final class LiveEnvironmentAgent {
   for(Class<?> loaded:instrumentation.getAllLoadedClasses())if(LiveTargetContract.target(loaded.getName().replace('.','/'))||loaded.getName().equals(LOADER))throw new IllegalStateException("required live agent must run first");environment=accepted;ActiveSelectionHooks.configure(accepted.game,accepted.user,accepted.choices,accepted.override,(ids,ordinary)->accepted.normalize(ids,ordinary),ids->accepted.mergeClient(ids));
   instrumentation.addTransformer(new ClassFileTransformer(){@Override public byte[] transform(ClassLoader loader,String name,Class<?> previous,ProtectionDomain domain,byte[] bytes){if(LiveTargetContract.target(name)||LOADER.replace('.','/').equals(name))try{guard(loader,domain,LOADER.replace('.','/').equals(name));if(LiveTargetContract.target(name))LiveTargetContract.verify(name,bytes);else BuddyContract.verify(bytes);}catch(Throwable failure){stop("unsupported runtime contract",failure);}return null;}});
   final java.lang.reflect.Method choices=LiveEnvironmentAgent.class.getMethod("choices");
+  final java.lang.reflect.Method sameCallbackKey=LiveEnvironmentAgent.class.getMethod("sameCallbackKey",String.class,Object.class);
   new AgentBuilder.Default().disableClassFormatChanges().with(AgentBuilder.InjectionStrategy.Disabled.INSTANCE).with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
    .with(new AgentBuilder.Listener.Adapter(){@Override public void onError(String name,ClassLoader loader,net.bytebuddy.utility.JavaModule module,boolean loaded,Throwable failure){stop("live transformation failed",failure);}})
-   .type(namedOneOf("zombie.ZomboidFileSystem","zombie.modding.ActiveMods","zombie.modding.ActiveModsFile",LOADER))
+   .type(namedOneOf("zombie.ZomboidFileSystem","zombie.modding.ActiveMods","zombie.modding.ActiveModsFile","zombie.gameStates.IngameState","zombie.Lua.LuaEventManager","zombie.Lua.LuaManager",LOADER))
    .transform((builder,type,loader,module,domain)->{
+    if(type.getName().equals("zombie.Lua.LuaManager")){
+     // Independent scope for each synchronous Lua directory load, including server ResetLua.
+     try{guard(loader,domain,false);}catch(Exception invalid){throw new IllegalStateException("invalid Lua loader source",invalid);}
+     return builder.visit(Advice.to(WorldDiscovery.class).on(named("LoadDirBase").and(isPublic()).and(isStatic()).and(takesArguments(String.class,boolean.class)).and(returns(void.class))));
+    }
+    if(type.getName().equals("zombie.Lua.LuaEventManager")){
+     if(!accepted.needsCallbackSourceCheck())return builder;
+     try{guard(loader,domain,false);}catch(Exception invalid){throw new IllegalStateException("invalid Lua event source",invalid);}
+     return builder.visit(MemberSubstitution.relaxed()
+       .method(isDeclaredBy(String.class).and(named("equals")).and(takesArguments(Object.class)))
+       .replaceWith(sameCallbackKey)
+       .on(named("reroute").and(isPublic()).and(isStatic()).and(returns(void.class)).and(takesArguments(2))
+         .and(takesArgument(0,named("se.krka.kahlua.vm.Prototype"))).and(takesArgument(1,named("se.krka.kahlua.vm.LuaClosure")))));
+    }
+    if(type.getName().equals("zombie.gameStates.IngameState")){
+     // Only the game's synchronous enter() callbacks share discovery. No execution permission.
+     try{guard(loader,domain,false);}catch(Exception invalid){throw new IllegalStateException("invalid world entry source",invalid);}
+     return builder.visit(Advice.to(WorldDiscovery.class).on(named("enter").and(isPublic()).and(not(isStatic())).and(takesArguments(0)).and(returns(void.class))));
+    }
     if(type.getName().equals(LOADER))return builder.visit(Advice.to(ExecutionGate.class).on(namedOneOf("loadJar","addJarToClasspath").and(isStatic()).and(returns(boolean.class))));
     builder=ActiveSelectionHooks.apply(builder,type.getName());
     if(!type.getName().equals("zombie.ZomboidFileSystem"))return builder;
@@ -24,6 +44,9 @@ public final class LiveEnvironmentAgent {
   System.out.println("[OZL-LIVE] current sources isolated");
  }catch(Throwable failure){stop("live initialization failed",failure);}}
  private static void guard(ClassLoader loader,ProtectionDomain domain,boolean buddy)throws Exception{if(loader==null||Class.forName(LiveEnvironmentAgent.class.getName(),false,loader)!=LiveEnvironmentAgent.class||domain==null||domain.getCodeSource()==null)throw new IllegalStateException("agent not visible to target loader");Path actual=SafePaths.canonical(Paths.get(domain.getCodeSource().getLocation().toURI()),true,false);Path expected=buddy?environment.buddy:environment.game.resolve("projectzomboid.jar");if(expected==null||!actual.equals(expected))throw new IllegalStateException("foreign runtime source");if(buddy&&!LiveEnvironmentManifest.sha(actual).equals(LiveEnvironmentManifest.BUDDY_HASH))throw new IllegalStateException("Buddy changed");}
+ // B42.23 can register closures without a source filename. Never match an unknown
+ // source (even to another unknown), and keep processing the other callbacks.
+ public static boolean sameCallbackKey(String existing,Object candidate){return existing!=null&&existing.equals(candidate);}
  public static void filter(List<String> roots){filter(roots,null);}
  public static void filter(List<String> roots,Object filesystem){LoadScope scope=clientLoad.get();long started=scope==null?0:System.nanoTime();try{ClassLoader loader=ClassLoader.getSystemClassLoader();boolean client=ActiveSelectionHooks.client(loader);Set<String> serverIds=new HashSet<String>();if(client){Class<?> type=Class.forName("zombie.network.GameClient",false,loader);Object owner=type.getField("instance").get(null);Object values=type.getField("serverMods").get(owner);if(!(values instanceof List))throw new IllegalStateException("invalid server selection");for(Object value:(List<?>)values){if(!(value instanceof String))throw new IllegalStateException("invalid server identity");serverIds.add(LiveEnvironmentManifest.id((String)value));}}DiscoveryScope discovery=discoveryScope.get();if(discovery!=null&&discovery.matches(filesystem,roots,client,serverIds,environment.clientSelectionReady)){roots.clear();roots.addAll(discovery.output);}else{List<String> input=discovery==null?null:new ArrayList<String>(roots);environment.filter(roots,client,serverIds);if(discovery!=null)discovery.remember(filesystem,input,roots,client,serverIds,environment.clientSelectionReady);}}catch(Throwable failure){stop("current mod discovery failed",failure);}finally{if(scope!=null){scope.discoveryCalls++;scope.discoveryNanos+=System.nanoTime()-started;}}}
  public static String choices(){try{SafePaths.canonical(environment.choices.resolve("mods"),true,true);return environment.choices.toString();}catch(Throwable failure){stop("owned choices missing",failure);return null;}}
@@ -45,6 +68,10 @@ public final class LiveEnvironmentAgent {
  public static final class ClientLoad {
   @Advice.OnMethodEnter public static Object enter(@Advice.This Object filesystem){return LiveEnvironmentAgent.beginClientLoad(filesystem.getClass().getClassLoader());}
   @Advice.OnMethodExit(onThrowable=Throwable.class) public static void exit(@Advice.Enter Object previous){LiveEnvironmentAgent.endClientLoad(previous);}
+ }
+ public static final class WorldDiscovery {
+  @Advice.OnMethodEnter public static Object enter(){return LiveEnvironmentAgent.beginDiscovery();}
+  @Advice.OnMethodExit(onThrowable=Throwable.class) public static void exit(@Advice.Enter Object previous){LiveEnvironmentAgent.endDiscovery(previous);}
  }
  public static final class DependencyDiscovery {
   @Advice.OnMethodEnter public static Object enter(@Advice.This Object filesystem){LiveEnvironmentAgent.prepareChineseServer(filesystem);return LiveEnvironmentAgent.beginDiscovery();}

@@ -79,7 +79,7 @@ namespace PZ3D {
     if(stamp!=null) args["stamp"]=stamp;
     Request(owner,"componentsAction",args);
    }
-   internal string FileVersion(string id) { return File.ReadAllText(Path.Combine(Copies.Payload(id),"42/content.txt")); }
+   internal string FileVersion(string id) { return SnapshotFileSystem.Files.ReadAllText(Path.Combine(Copies.Payload(id),"42/content.txt")); }
    internal LauncherComponents.Row View() { return Store.List(None).Single(r=>r.Id=="Viewpoint"); }
    public void Dispose() { Controller.Dispose(); }
   }
@@ -163,6 +163,13 @@ namespace PZ3D {
   static void HistoryIntegrity(string root) {
    using(var f=new Fixture(root,"configuration-"+new string('x',38))) {
     string other=f.Profiles.Create("独立配置",f.Profiles.Resolve("launcher").VersionId,new string[0]).Id;
+    string probe=Path.Combine(f.Store.Context.RuntimeDirectory,"probe-"+new string('k',100)),folder=Path.Combine(probe,"42"),info=Path.Combine(folder,"mod.info");
+    LauncherComponents.Atomic(info,Encoding.UTF8.GetBytes("id=Before"));
+    var budget=new LaunchReadBudget(1024);budget.Capture();
+    Check(info.Length>260&&budget.Directories(probe).SequenceEqual(new[]{folder})&&Encoding.UTF8.GetString(budget.Read(info,1024))=="id=Before","component writes and launch checks use the same long path ("+info.Length+" characters)");
+    budget.Evidence.Validate();
+    LauncherComponents.Atomic(info,Encoding.UTF8.GetBytes("id=Edited"));
+    Refused(()=>budget.Evidence.Validate(),"long-path launch validation detects same-length metadata edits");
     string deep=Path.Combine("assets",new string('d',65),"previous-data.bin");
     Put(Path.Combine(f.Source("Viewpoint"),deep),"long-copy-v1");
     f.Action("viewpoint","enable");f.Action("viewpoint","enable",null,other);
@@ -172,29 +179,29 @@ namespace PZ3D {
     Check(stamp!=otherStamp,"even identical versions in two populated profiles require different restore confirmations");
     Refused(()=>f.Action("viewpoint","rollback",stamp,other),"a populated second profile refuses the first profile's saved confirmation");
     Refused(()=>f.Action("viewpoint","rollback",stamp,"steam"),"Steam mode refuses launcher-file restore");
-    Check(File.ReadAllText(Path.Combine(otherCopies.Payload("Viewpoint"),"42/content.txt"))=="2.0","second profile remains at its own current version");
+    Check(SnapshotFileSystem.Files.ReadAllText(Path.Combine(otherCopies.Payload("Viewpoint"),"42/content.txt"))=="2.0","second profile remains at its own current version");
     string previous=Path.GetDirectoryName(Path.GetDirectoryName(f.Copies.Payload("Viewpoint")))+".prev";
     string longHistory=Path.Combine(previous,"mods/Viewpoint",deep);
     using(var input=new SnapshotFileSystem.Stream(longHistory,FileMode.Open,FileAccess.Read,FileShare.Read))using(var reader=new StreamReader(input))Check(longHistory.Length>260 && reader.ReadToEnd()=="long-copy-v1","the actual previous payload crosses MAX_PATH and contains the old bytes ("+longHistory.Length+" characters)");
     string priorContent=Path.Combine(previous,"mods/Viewpoint/42/content.txt"),manifest=Path.Combine(previous,"installation.json");
-    File.Delete(priorContent);
+    SnapshotFileSystem.Files.Delete(priorContent);
     Check((string)f.Card("viewpoint")["version"]=="2.0","a missing optional file in history leaves the current card usable");
     Refused(()=>f.Action("viewpoint","rollback",stamp),"missing previous bytes cannot displace current bytes");
-    Put(priorContent,"1.0");
-    byte[] valid=File.ReadAllBytes(manifest);
-    File.WriteAllText(manifest,"{broken",new UTF8Encoding(false));
+    SnapshotFileSystem.Files.WriteAllBytes(priorContent,Encoding.UTF8.GetBytes("1.0"));
+    byte[] valid=SnapshotFileSystem.Files.ReadAllBytes(manifest);
+    SnapshotFileSystem.Files.WriteAllBytes(manifest,Encoding.UTF8.GetBytes("{broken"));
     Check((string)Map(f.Card("viewpoint")["previousVersion"])["stamp"]=="" && (string)f.Card("buddy")["version"]=="1.0","a damaged previous receipt leaves all unrelated cards readable");
-    File.WriteAllBytes(manifest,valid);
-    using(var locked=new FileStream(priorContent,FileMode.Open,FileAccess.Read,FileShare.None)) {
+    SnapshotFileSystem.Files.WriteAllBytes(manifest,valid);
+    using(var locked=new SnapshotFileSystem.Stream(priorContent,FileMode.Open,FileAccess.Read,FileShare.None)) {
      Refused(()=>f.Action("viewpoint","uninstall"),"occupied previous data cannot leave a half-uninstalled configuration");
     }
     Check(f.View().Enabled && f.FileVersion("Viewpoint")=="2.0" && f.Stamp("viewpoint")==stamp,"failed uninstall preserves the selected current version and available previous version");
-    using(var locked=new FileStream(f.Store.Context.DefaultModsPath,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+    using(var locked=new SnapshotFileSystem.Stream(f.Store.Context.DefaultModsPath,FileMode.Open,FileAccess.Read,FileShare.Read)) {
      Refused(()=>f.Action("viewpoint","uninstall"),"a locked selection file rejects uninstall before removing either payload");
     }
     Check(f.View().Enabled && f.FileVersion("Viewpoint")=="2.0" && f.Stamp("viewpoint")==stamp,"membership write failure restores the saved selection, file handles and both versions");
     f.Action("viewpoint","rollback",stamp);
-    Check(f.FileVersion("Viewpoint")=="1.0" && File.ReadAllText(Path.Combine(otherCopies.Payload("Viewpoint"),"42/content.txt"))=="2.0","rollback affects only the selected configuration, including long configuration paths");
+    Check(f.FileVersion("Viewpoint")=="1.0" && SnapshotFileSystem.Files.ReadAllText(Path.Combine(otherCopies.Payload("Viewpoint"),"42/content.txt"))=="2.0","rollback affects only the selected configuration, including long configuration paths");
     using(var input=new SnapshotFileSystem.Stream(Path.Combine(f.Copies.Payload("Viewpoint"),deep),FileMode.Open,FileAccess.Read,FileShare.Read))using(var reader=new StreamReader(input))Check(reader.ReadToEnd()=="long-copy-v1","rollback restores the deep file's exact previous contents");
    }
   }

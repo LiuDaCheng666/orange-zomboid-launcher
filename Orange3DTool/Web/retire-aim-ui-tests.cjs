@@ -4,25 +4,29 @@ const assert=require('node:assert/strict'),path=require('node:path'),fs=require(
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
 const shots=path.resolve(__dirname,'../../artifacts/retire-aim-129/ui-shots');
 async function shootFixture(page,extra={}){
+  // Shoot to Thrill is now an ordinary author mod. Its help comes from
+  // the local catalog, never from launcher-owned controls or settings.
   await page.evaluate(extra=>{
-    const components=[{id:'base',item:'3809306528',title:'Project Viewpoint + Buddy',downloaded:true,configured:true},{id:'chinese',item:'3810637496',title:'老余汉化',downloaded:true,configured:true},{id:'shoot',item:'3813032735',title:'Shoot to Thrill',optional:true,downloaded:true,configured:true,description:'Author multiplayer gun mod',...extra}];
-    orange.acceptStatus({...orange.state.status,components});
-    const original=chrome.webview.postMessage;
-    chrome.webview.postMessage=m=>{
-      if(m.action==='status'){sent.push(m);queueMicrotask(()=>reply({data:{id:m.id,ok:true,data:{...orange.state.status,task:{active:false}}}}));return;}
-      original(m);
+    const original=fixtureService.postMessage;
+    const gun={id:'ShootToThrillMultiplayer',name:'Shoot to Thrill',title:'Shoot to Thrill',workshopId:'3813032735',source:'workshop',requires:[],componentManaged:false,
+      description:'使用说明：右键瞄准，Ctrl+V 切换瞄准方式。服务器启用 Shoot to Thrill，客户端安装枪械组件。',cover:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZyAAAAAASUVORK5CYII='};
+    const status={...orange.state.status,components:[{id:'models',item:'3810302175',title:'6244 3D Models',downloaded:true,configured:false},{id:'shoot',...extra}]};
+    fixtureService.postMessage=m=>{
+      if(!['status','modCatalog'].includes(m.action))return original(m);
+      sent.push(m);const data=m.action==='status'?status:{mods:[gun],warnings:[]};
+      queueMicrotask(()=>reply({data:{id:m.id,ok:true,data}}));
     };
+    orange.acceptStatus(status);
   },extra);
   await route(page,'components');
-  await page.locator('[data-optional-components]>summary').click();
-  await page.waitForFunction(()=>!orange.state.loading.modCatalog);
-  await page.evaluate(()=>{orange.state.modCatalog={mods:[{id:'author-gun',workshopId:'3813032735',cover:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZyAAAAAASUVORK5CYII='}],warnings:[]};});
+  assert.equal(await page.locator('[data-card="shoot"],[data-component="shoot"]').count(),0);
+  await page.locator('[data-component-configuration] [data-page=mods]').click();
+  await page.locator('#profile-mod-available [data-mod-row="ShootToThrillMultiplayer"]').waitFor();
 }
 async function checkReadOnlyHelp(page){
-  const card=page.locator('[data-card="shoot"]');
-  assert.equal(await card.getByRole('button',{name:'使用说明',exact:true}).count(),1);
-  await card.getByRole('button',{name:'使用说明',exact:true}).click();
-  const help=card.locator('[data-shoot-help]');
+  const card=page.locator('#profile-mod-available [data-mod-row="ShootToThrillMultiplayer"]');
+  await card.locator('details>summary').click();
+  const help=card.locator('[data-mod-detail-description]');
   await help.waitFor();
   assert.match(await help.innerText(),/右键/);
   assert.match(await help.innerText(),/Ctrl\+V/);
@@ -40,23 +44,26 @@ test('old preference data cannot restore the retired mode controls',async browse
   const {page}=await setup(browser);await page.evaluate(()=>{orange.state.reticle={startNative:false,keyText:'CTRL+F8',retired:true};});
   await shootFixture(page);await checkReadOnlyHelp(page);await page.close();
 });
-test('retirement waits for explicit gun reapply and uses the normal component install route',async browser=>{
+test('retired gun metadata allows explicit ordinary membership without an implicit component install',async browser=>{
   const {page}=await setup(browser);await shootFixture(page,{bridgeRetirementNeeded:true,needsReapply:true});
-  const card=page.locator('[data-card="shoot"]');
-  assert.match(await card.innerText(),/旧.*瞄准.*清理/);
-  assert.equal(await page.evaluate(()=>sent.filter(m=>['componentsAction','reticleSave'].includes(m.action)).length),0,'displaying the retirement prompt does not mutate game configuration');
-  await card.getByRole('button',{name:'重新应用',exact:true}).click();
-  await page.waitForFunction(()=>sent.some(m=>m.action==='componentsAction'));
-  assert.deepEqual(await page.evaluate(()=>sent.filter(m=>m.action==='componentsAction').map(m=>m.payload)),[{component:'shoot',operation:'install',confirmed:true}]);
-  assert.equal(await page.evaluate(()=>sent.some(m=>m.action==='reticleSave')),false);await page.close();
+  const writes=()=>page.evaluate(()=>sent.filter(m=>['componentsAction','reticleSave','javaSave','steamDownload','modProfileActivate','modProfileSave'].includes(m.action)).map(m=>m.action));
+  assert.deepEqual(await writes(),[]);
+  await page.locator('#mod-workspace-select').selectOption('p1');
+  await page.locator('[data-mod-membership="ShootToThrillMultiplayer"]').check();
+  assert.deepEqual(await writes(),[],'membership only changes the draft');
+  await page.locator('[data-mod-save-activate]').click();
+  await page.waitForFunction(()=>sent.some(m=>m.action==='modProfileActivate'));
+  assert.deepEqual(await writes(),['modProfileSave','modProfileActivate']);
+  assert.deepEqual(await page.evaluate(()=>sent.find(m=>m.action==='modProfileSave').payload.mods),['extra','base','ShootToThrillMultiplayer']);
+  await page.close();
 });
 test('read-only gun help stays contained with author covers in both themes and narrow windows',async browser=>{
   fs.mkdirSync(shots,{recursive:true});
   for(const theme of ['dark','light'])for(const width of [1100,500]){
     const {page,errors}=await setup(browser,theme);await page.setViewportSize({width,height:760});await shootFixture(page,{bridgeRetirementNeeded:true,needsReapply:true});await checkReadOnlyHelp(page);
-    assert.equal(await page.locator('[data-card="shoot"] > .cover img').count(),1,'the locally supplied author cover remains in the gun card');
+    assert.equal(await page.locator('#profile-mod-available [data-mod-row="ShootToThrillMultiplayer"] > .cover img').count(),1,'the locally supplied author cover remains in the gun card');
     assert.equal(await page.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth),true,'help does not overflow the scroll panel');
-    await page.locator('[data-card="shoot"]').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(shots,`${theme}-${width}-gun-help.png`)});assert.deepEqual(errors,[]);await page.close();
+    await page.locator('[data-mod-detail-description]:visible').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(shots,`${theme}-${width}-gun-help.png`)});assert.deepEqual(errors,[]);await page.close();
   }
 });
 module.exports={tests,shootFixture,checkReadOnlyHelp};

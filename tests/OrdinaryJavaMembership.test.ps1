@@ -18,9 +18,10 @@ $refs+="/reference:$sdk/Microsoft.Web.WebView2.Core.dll"
 $refs+="/reference:$sdk/Microsoft.Web.WebView2.WinForms.dll"
 $refs+="/resource:$repo/Orange3DTool/Assets/OrangeStartup.jar,OrangeStartup.jar"
 $refs+="/resource:$repo/Orange3DTool/Assets/OrangeLaunchBridge.lua,OrangeLaunchBridge.lua"
-& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /utf8output /target:exe /main:PZ3D.OrdinaryJavaMembership "/out:$bin/Test.exe" $refs $sources 2>&1|Tee-Object (Join-Path $evidence "$RunTag-compile.log")
+& C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /utf8output /target:exe "/win32manifest:$repo/Orange3DTool/app.manifest" /main:PZ3D.OrdinaryJavaMembership "/out:$bin/Test.exe" $refs $sources 2>&1|Tee-Object (Join-Path $evidence "$RunTag-compile.log")
 if($LASTEXITCODE -ne 0){throw 'Ordinary Java fixture compilation failed'}
 $receipt=[ordered]@{bin=$bin;group=$Group;scope='Isolated native controller/files and production manifest JVM probes; no game launch';sources=@($sources|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()}})}
 [IO.File]::WriteAllText((Join-Path $evidence "$RunTag-source.json"),($receipt|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LauncherFixture.exe.config') -Destination ("$bin/Test.exe"+'.config')
 & "$bin/Test.exe" (Join-Path $bin 'isolated-fixture') $Group 2>&1|Tee-Object (Join-Path $evidence "$RunTag-results.log")
 if($LASTEXITCODE -ne 0){throw 'Ordinary Java membership regression failed'}

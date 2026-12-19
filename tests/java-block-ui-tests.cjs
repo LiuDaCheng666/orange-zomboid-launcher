@@ -1,9 +1,48 @@
 const assert=require('node:assert/strict');
-const {setup,route,chromium}=require('../Orange3DTool/Web/experience-ui-tests.cjs');
-(async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{const{page,errors}=await setup(browser);try{
- await page.evaluate(()=>{window.blockCalls=[];window.blocked=false;window.blockRows=()=>[{token:'ambiguous',modId:'ExtraJava',name:'额外 Java 模组',sourceKind:'user',packageName:'',jarState:'present',enabled:!blocked,defaultEnabled:true,javaBlocked:blocked,canBlock:!blocked,canEnable:false,canDisable:false,canUninstall:false,canRestore:blocked,receiptId:blocked?'owned-block':'',requires:[],conflicts:[],limitations:[]},{token:'agent',name:'独立启动代理',sourceKind:'startupAgent',jarState:'unverified',enabled:false,canBlock:false,canDisable:false,canUninstall:false,requires:[],conflicts:[],limitations:[]}];const original=chrome.webview.postMessage;chrome.webview.postMessage=m=>{if(!m.action.startsWith('javaComponents'))return original(m);blockCalls.push(m);let data;if(m.action==='javaComponentsList')data={stamp:'current',rows:blockRows(),warnings:[]};else if(m.action==='javaComponentsRecovery')data={pending:false};else if(m.action==='javaComponentsPreview')data={supported:true,previewStamp:m.payload.operation,operation:m.payload.operation,message:'屏蔽 Java 加载并保留其他模组内容。',changes:['移除 Java 加载声明与对应预加载记录'],warnings:[]};else if(m.action==='javaComponentsApply'){blocked=m.payload.previewStamp==='block';data={status:'completed',message:blocked?'已屏蔽 Java':'已恢复 Java',changed:true};}else data={};queueMicrotask(()=>emitNative({id:m.id,ok:true,data}));};});
- await route(page,'javaMods');await page.locator('[data-java-component=ambiguous]').waitFor();assert.equal(await page.locator('[data-java-component=agent] button').count(),0);
- await page.locator('[data-java-component-action=block]').click();await page.locator('.java-component-confirm[open]').waitFor();assert.match(await page.locator('.java-component-confirm h2').innerText(),/屏蔽 Java/);await page.locator('[data-java-plan-cancel]').click();assert.equal(await page.evaluate(()=>blockCalls.some(m=>m.action==='javaComponentsApply')),false);
- await page.locator('[data-java-component-action=block]').click();await page.locator('[data-java-plan-confirm]').click();await page.locator('[data-java-component-action=restore]').waitFor();assert.match(await page.locator('[data-java-component=ambiguous]').innerText(),/已屏蔽/);assert.equal(await page.locator('[data-java-component-action=block]').count(),0);assert.equal(await page.evaluate(()=>blockCalls.find(m=>m.action==='javaComponentsPreview').payload.operation),'block');
- await page.locator('[data-java-component-action=restore]').click();await page.locator('[data-java-plan-confirm]').click();await page.locator('[data-java-component-action=block]').waitFor();assert.doesNotMatch(await page.locator('[data-java-component=ambiguous]').innerText(),/已屏蔽/);assert.deepEqual(errors,[]);console.log('PASS explicit Java metadata block, cancel, blocked status, restore and independent-agent boundary');
-}finally{await page.close();}}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+const {run,route}=require('./java-workflow-fixture.cjs');
+run(async page=>{
+ const hash='a'.repeat(64),other='b'.repeat(64);
+ await page.evaluate(({hash,other})=>{
+  window.blockCalls=[];
+  const inventory={stamp:'current',supported:true,warnings:['独立启动代理未核实'],jars:[
+   {id:'ExtraJava',name:'额外 Java 模组',path:'Fixture/Extra.jar',sha256:hash,decision:null},
+   {id:'OtherJava',name:'其他扩展',path:'Fixture/Other.jar',sha256:other,decision:null}
+  ]};
+  mockService((m,reply,owner)=>{
+   if(m.action==='javaList'){reply(inventory);return;}
+   if(m.action!=='javaSave')return false;
+   blockCalls.push({...m,owner});
+   const file=inventory.jars.find(j=>j.sha256===m.payload.hash);
+   if(!file||m.payload.stamp!==inventory.stamp){reply(null,'授权对应的文件已变化');return;}
+   file.decision=m.payload.decision;
+   inventory.stamp='after-'+blockCalls.length;
+   reply(inventory);
+  });
+ },{hash,other});
+ await page.evaluate(()=>location.hash='javaMods');
+ await page.waitForFunction(()=>orange.state.route==='mods');
+ await route(page,'help');await page.locator('[data-java-open]').first().click();
+ const help=page.locator('#java-help');
+ const deny=help.locator('[data-java-deny="'+hash+'"]'),allow=help.locator('[data-java-allow="'+hash+'"]');
+ await deny.click();
+ assert.match(await page.locator('#confirm-body').innerText(),new RegExp('Extra.jar.*'+hash,'s'));
+ await page.locator('#confirm-no').click();
+ assert.equal(await page.evaluate(()=>blockCalls.length),0);
+ await deny.click();await page.locator('#confirm-yes').click();
+ await page.waitForFunction(()=>orange.state.java.stamp==='after-1'&&!orange.state.javaPending.size);
+ assert.equal(await deny.count(),0);
+ await help.locator('.java-rejected>summary').click();
+ assert.match(await help.locator('[data-java-state="rejected"]').innerText(),/已拒绝/);
+ await allow.click();await page.locator('#confirm-yes').click();
+ await page.waitForFunction(()=>orange.state.java.stamp==='after-2'&&!orange.state.javaPending.size);
+ assert.equal(await allow.count(),0);
+ assert.equal(await help.locator('[data-java-state="allowed"]').count(),1);
+ assert.equal(await help.locator('[data-java-state="pending"] [data-java-deny="'+other+'"]').count(),1);
+ assert.match(await help.innerText(),/独立启动代理未核实/);
+ assert.deepEqual(await help.locator('[data-java-allow]').evaluateAll(rows=>rows.map(r=>r.dataset.javaAllow)),[other]);
+ assert.deepEqual(await page.evaluate(()=>blockCalls.map(({owner,payload})=>[owner,payload])),[
+  ['launcher',{stamp:'current',hash,decision:false}],['launcher',{stamp:'after-1',hash,decision:true}]
+ ]);
+ assert.deepEqual(await page.evaluate(()=>sent.map(m=>m.payload?.action||m.action).filter(a=>['modProfileSave','javaComponentsApply','componentsAction'].includes(a))),[]);
+ console.log('PASS merged Java UI rejects and restores one reviewed hash, preserves other pending decisions and cancels without a write');
+}).catch(error=>{console.error(error);process.exitCode=1;});

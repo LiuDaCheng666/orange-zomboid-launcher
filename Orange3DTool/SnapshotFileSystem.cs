@@ -64,7 +64,10 @@ namespace PZ3D {
   internal static class Directories {
    public static void CreateDirectory(string path){string display=DisplayPath(NativePath(path));uint attributes=PathAttributes(NativePath(display));if(attributes!=uint.MaxValue){if((attributes&(uint)FileAttributes.Directory)==0)throw new IOException("快照目录位置已被文件占用："+display);return;}int error=Marshal.GetLastWin32Error();if(error!=2&&error!=3)throw Error("无法读取快照目录",display,error);string parent=System.IO.Path.GetDirectoryName(display.TrimEnd('\\'));if(parent!=null)CreateDirectory(parent);if(!CreateDirectoryNative(NativePath(display),IntPtr.Zero)){error=Marshal.GetLastWin32Error();if(error!=183||!Exists(display))throw Error("无法创建快照目录",display,error);}}
    public static bool Exists(string path){return SnapshotFileSystem.Exists(path,true);}
-   public static IEnumerable<string> EnumerateFileSystemEntries(string path){string display=DisplayPath(NativePath(path));FindData data;IntPtr find=FindFirst(NativePath(display).TrimEnd('\\')+@"\*",out data);if(find==new IntPtr(-1)){int error=Marshal.GetLastWin32Error();if(error==2)yield break;throw Error("无法枚举快照目录",display,error);}try{while(true){if(data.name!="."&&data.name!="..")yield return System.IO.Path.Combine(display,data.name);if(!FindNext(find,out data)){int error=Marshal.GetLastWin32Error();if(error!=18)throw Error("快照目录枚举未完成",display,error);break;}}}finally{FindClose(find);}}
+   public static IEnumerable<string> EnumerateFileSystemEntries(string path){return Enumerate(path,false);}
+   public static IEnumerable<string> EnumerateDirectories(string path){return Enumerate(path,true);}
+   public static string[] GetDirectories(string path){return new List<string>(EnumerateDirectories(path)).ToArray();}
+   static IEnumerable<string> Enumerate(string path,bool directoriesOnly){string display=DisplayPath(NativePath(path));FindData data;IntPtr find=FindFirst(NativePath(display).TrimEnd('\\')+@"\*",out data);if(find==new IntPtr(-1)){int error=Marshal.GetLastWin32Error();if(error==2)yield break;throw Error("无法枚举快照目录",display,error);}try{while(true){if(data.name!="."&&data.name!=".."&&(!directoriesOnly||(data.attributes&(uint)FileAttributes.Directory)!=0))yield return System.IO.Path.Combine(display,data.name);if(!FindNext(find,out data)){int error=Marshal.GetLastWin32Error();if(error!=18)throw Error("快照目录枚举未完成",display,error);break;}}}finally{FindClose(find);}}
    public static void Delete(string path){if(!RemoveDirectoryNative(NativePath(path)))throw Error("无法删除快照目录",path,Marshal.GetLastWin32Error());}
    public static void Delete(string path,bool recursive){if(recursive)foreach(string item in EnumerateFileSystemEntries(path)){var attributes=Files.GetAttributes(item);if((attributes&FileAttributes.Directory)!=0){if((attributes&FileAttributes.ReparsePoint)!=0)Delete(item);else Delete(item,true);}else Files.Delete(item);}Delete(path);}
    public static void Move(string source,string destination){Files.Move(source,destination);}
@@ -74,6 +77,18 @@ namespace PZ3D {
    public static void Delete(string path){if(!DeleteFileNative(NativePath(path))){int error=Marshal.GetLastWin32Error();if(error!=2&&error!=3)throw Error("无法删除快照文件",path,error);}}
    public static FileAttributes GetAttributes(string path){uint value=PathAttributes(NativePath(path));if(value==uint.MaxValue)throw Error("无法读取快照文件属性",path,Marshal.GetLastWin32Error());return (FileAttributes)value;}
    public static void SetLastWriteTimeUtc(string path,DateTime value){using(var handle=CreateFileNative(NativePath(path),0x100,7,IntPtr.Zero,3,0x80,IntPtr.Zero)){if(handle.IsInvalid)throw Error("无法打开快照文件时间属性",path,Marshal.GetLastWin32Error());long written=value.ToFileTimeUtc();if(!SetFileTime(handle,IntPtr.Zero,IntPtr.Zero,ref written))throw Error("无法保存快照文件时间",path,Marshal.GetLastWin32Error());}}
+   public static byte[] ReadAllBytes(string path){
+    using(var input=new Stream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+     if(input.Length>int.MaxValue)throw new IOException("文件过大："+path);
+     var bytes=new byte[(int)input.Length];int offset=0;
+     while(offset<bytes.Length){int count=input.Read(bytes,offset,bytes.Length-offset);if(count==0)throw new EndOfStreamException();offset+=count;}
+     return bytes;
+    }
+   }
+   public static string ReadAllText(string path,System.Text.Encoding encoding=null){
+    using(var input=new Stream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+    using(var reader=new StreamReader(input,encoding??System.Text.Encoding.UTF8,true))return reader.ReadToEnd();
+   }
    public static void WriteAllBytes(string path,byte[] bytes){using(var output=new Stream(path,FileMode.Create,FileAccess.Write,FileShare.None)){output.Write(bytes,0,bytes.Length);}}
    public static void Move(string source,string destination){if(!MoveNative(NativePath(source),NativePath(destination),0))throw Error("无法移动快照文件或目录",destination,Marshal.GetLastWin32Error());}
    public static void Replace(string source,string destination,string backup){if(!ReplaceNative(NativePath(destination),NativePath(source),backup==null?null:NativePath(backup),0,IntPtr.Zero,IntPtr.Zero))throw Error("无法原子保存快照元数据",destination,Marshal.GetLastWin32Error());}

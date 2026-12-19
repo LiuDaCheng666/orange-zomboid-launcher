@@ -1,4 +1,7 @@
 using System;using System.IO;using System.Linq;using System.Text;using System.Collections.Generic;using System.Threading;
+using File=PZ3D.SnapshotFileSystem.Files;
+using Directory=PZ3D.SnapshotFileSystem.Directories;
+using FileInfo=PZ3D.SnapshotFileSystem.Info;
 namespace PZ3D {
  static partial class LaunchProfiles {
   static void StageOwned(Engine e,ProfileLaunchRequest request){
@@ -10,7 +13,7 @@ namespace PZ3D {
     var components=e.OwnedComponents();var catalog=SaveProfiles.Entries(e,new List<string>()).ToArray();string[] ordinary=context.ProfileId==null?null:components.OrdinaryIds();
     session=LiveModDiscovery.Prepare(components,BundledAssets.ReadOwnAsset("OrangeLive.jar"),catalog,request.Cancellation,bridge,ordinary);
     session.VmArguments=session.VmArguments.Concat(GameStartupComponent.PrepareOwnedSession(e,nonce,session.Directory)).ToArray();
-    var record=new ProfileSessionRecord{Game=e.Game,User=e.User,Token=Key(e),Nonce=nonce,Kind=request.Kind,State="prepared",CreatedUtc=DateTime.UtcNow.ToString("o"),Original=Convert.ToBase64String(original),AppliedHash=DlssInstaller.Hash(original),CaptureEndpoint=request.Kind=="server"?request.Host+":"+request.Port:null,ConfigurationId=context.ProfileId,ConfigurationMode=context.Mode,ConfigurationOwner=context.OwnerUser??e.User,ConfigurationRoot=context.Root,SessionDirectory=session.Directory,BridgeDirectory=bridge,SessionAppliedHash=DlssInstaller.HashFile(Path.Combine(session.Directory,"mods","default.txt")),SessionVmArguments=session.VmArguments,ManagedIds=components.ManagedIds().Concat(new[]{ModId}).Concat(session.ForcedChinese&&!SaveProfiles.DefaultMods(original).Any(id=>id.TrimStart('\\')==ForcedChineseTranslation.Id)?new[]{ForcedChineseTranslation.Id}:new string[0]).ToArray()};
+    var record=new ProfileSessionRecord{Game=e.Game,User=e.User,Token=Key(e),Nonce=nonce,Kind=request.Kind,State="prepared",CreatedUtc=DateTime.UtcNow.ToString("o"),Original=Convert.ToBase64String(original),AppliedHash=DlssInstaller.Hash(original),CaptureEndpoint=request.Kind=="server"?request.Host+":"+request.Port:null,ConfigurationId=context.ProfileId,ConfigurationMode=context.Mode,ConfigurationOwner=context.OwnerUser??e.User,ConfigurationRoot=context.Root,SessionDirectory=session.Directory,BridgeDirectory=bridge,SessionAppliedHash=LauncherComponents.HashFile(Path.Combine(session.Directory,"mods","default.txt")).ToUpperInvariant(),SessionVmArguments=session.VmArguments,ManagedIds=components.ManagedIds().Concat(new[]{ModId}).Concat(session.ForcedChinese&&!SaveProfiles.DefaultMods(original).Any(id=>id.TrimStart('\\')==ForcedChineseTranslation.Id)?new[]{ForcedChineseTranslation.Id}:new string[0]).ToArray()};
     if(record.CaptureEndpoint!=null){try{record.CaptureRevision=ServerWorkshopCatalog.Revision(e.Data,record.CaptureEndpoint);}catch{record.CaptureRevision=null;}}request.Cancellation.ThrowIfCancellationRequested();
     foreach(var file in files)record.Files[file.Key]=DlssInstaller.Hash(file.Value);ValidateOwnedRecord(e,record);if(request.ValidateBeforeStage!=null)request.ValidateBeforeStage();
     if(!SameOriginal(context.DefaultModsPath,original))throw new IOException("准备期间此启动配置已变化，请重试。");Atomic(Journal(e),Encoding.UTF8.GetBytes(Json.Serialize(record)));journaled=true;
@@ -23,7 +26,14 @@ namespace PZ3D {
   static void RequireSessionPath(LauncherConfiguration context,string path,string prefix){
    if(string.IsNullOrEmpty(path)||!VersionLibrary.Same(Path.GetDirectoryName(Path.GetFullPath(path)),context.RuntimeDirectory)||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),"^"+prefix+"[a-f0-9]{"+12+"}$"))throw new IOException("启动会话目录不属于此配置。");LauncherMaintenance.NoReparse(path);
   }
-  static void RemoveOwnedDirectory(LauncherConfiguration context,string path,string prefix){RequireSessionPath(context,path,prefix);if(Directory.Exists(path)){foreach(string child in Directory.EnumerateFileSystemEntries(path,"*",SearchOption.AllDirectories))LauncherMaintenance.NoReparse(child);Directory.Delete(path,true);}}
+  internal static void RemoveOwnedDirectory(LauncherConfiguration context,string path,string prefix){
+   if(prefix!="live-"&&prefix!="bridge-")throw new IOException("启动会话目录类型无效。");
+   RequireSessionPath(context,path,prefix);
+   if(!Directory.Exists(path))return;
+   // Verify every child before removal, including paths beyond MAX_PATH.
+   VerifyServerTree(path);
+   Directory.Delete(path,true);
+  }
   static Engine OwnedRecoveryEngine(Engine source,ProfileSessionRecord record){var restored=new Engine(source.Game,source.User,source.Data,source.TestMode,source.ReadSteamOptions,source.ProcessInventory);RestoreOwnedContext(restored,record);return restored;}
   internal static void RestoreOwnedContext(Engine e,ProfileSessionRecord record){
    if(record.ConfigurationMode!="launcher"&&record.ConfigurationMode!="vanilla")throw new IOException("会话配置类型无效。");
@@ -40,7 +50,7 @@ namespace PZ3D {
   }
   static string RecoverOwned(Engine e,ProfileSessionRecord record){
    ValidateOwnedRecord(e,record);var context=e.OwnedConfiguration;string choices=Path.Combine(record.SessionDirectory,"mods","default.txt");LauncherMaintenance.NoReparse(choices);bool conflict=false;
-   if(context.Mode!="vanilla"&&File.Exists(choices)&&DlssInstaller.HashFile(choices)!=record.SessionAppliedHash){
+   if(context.Mode!="vanilla"&&File.Exists(choices)&&LauncherComponents.HashFile(choices).ToUpperInvariant()!=record.SessionAppliedHash){
     if(new FileInfo(choices).Length>1048576)throw new IOException("会话模组清单过大，已保留待核对。");
     string[] ordinary=SaveProfiles.DefaultMods(File.ReadAllBytes(choices)).Where(id=>!record.ManagedIds.Contains(id.TrimStart('\\'))).ToArray();
     // Use the same per-profile ordinary writer lease so checking and projection cannot race a later edit.

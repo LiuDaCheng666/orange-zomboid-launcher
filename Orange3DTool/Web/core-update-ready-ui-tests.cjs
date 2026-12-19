@@ -1,10 +1,11 @@
+const initConfigurationFixture = require('./configuration-bridge-fixture.cjs');
 const {chromium}=require('./playwright-runtime.cjs');
 const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
 const A='a'.repeat(32),B='b'.repeat(32);
 const status=(overrides={})=>({protocol:1,revision:10,state:'Available',currentVersion:'1.2.3',latestVersion:'1.2.4',checkedUtc:'2026-10-15T10:00:00Z',notes:'Fixture release',taskId:'',receivedBytes:0,totalBytes:6,speedBytes:0,currentFile:'',message:'Fixture update',history:[],...overrides});
 async function setup(browser,options={}){
  const page=await browser.newPage({viewport:{width:820,height:600}});
- await page.addInitScript(({initial,options})=>{
+ await initConfigurationFixture(page,({initial,options})=>{
   window.sent=[];window.held={};window.options=options;window.base=initial;
   window.chrome={webview:{addEventListener:(event,fn)=>window.reply=fn,postMessage:m=>{
    sent.push(m);if(options.hold===m.action){held[m.action]=m;return;}
