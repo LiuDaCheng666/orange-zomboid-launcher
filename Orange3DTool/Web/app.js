@@ -174,22 +174,28 @@ function componentUpdate(c){
  const updated=Number.isNaN(date.getTime())?'':date.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});
  const enabled=c.enabled??c.configured;
  const frozen=launchConfigurationUi.model.selected?.kind==='frozen';
- const localOverride=enabled&&!c.installed&&c.usesWorkshop===false;
- const details=frozen?['快照使用固定文件','','neutral']:
-  enabled&&row?.copyState==='behind'?['配置副本待应用',state.status?.running?'退出游戏后应用':'应用后下次启动生效','warning']:
-  enabled&&row?.copyState==='incompatible'?['配置副本待适配','工坊新版需要兼容适配','warning']:
-  enabled&&(c.needsReapply||c.bridgeRetirementNeeded)?['组件待应用','应用后下次启动生效','warning']:
-  localOverride?['此配置使用本地来源','','neutral']:
-  row?.state==='available'?['新版待下载','在 Steam 等待下载完成','warning']:
-  row?.state==='missing'&&enabled?['下载记录待核对','Steam 尚未记录此工坊下载','neutral']:
-  row?.state==='latest'&&row.steamUpdated&&!c.installed&&enabled?['Steam 已更新','完全退出游戏后重开即可','positive']:
-  row?.state==='latest'&&row.copyState==='unknown'?['副本版本待核对','','neutral']:
-  row?.state==='latest'?['工坊版本一致','','neutral']:
-  row?.state==='missing'?['工坊可下载','','neutral']:
-  row||state.updates?.owner===componentUpdateOwner()?['在线版本未知','','neutral']:
-  ['正在检查工坊版本','','neutral'];
- const workshop=frozen?'快照固定文件':row?.state==='latest'?'工坊下载已是最新':row?.state==='available'?'工坊有更新':row?.state==='missing'?'工坊尚无下载记录':state.updates?.owner===componentUpdateOwner()?'工坊版本待核对':'正在检查工坊';
- return {updated,workshop,sourceNote:!frozen&&(localOverride||row?.copyState==='unknown'),label:details[0],hint:details[1],tone:details[2],apply:!frozen&&enabled&&(row?.copyState==='behind'||c.needsReapply||c.bridgeRetirementNeeded),incompatible:row?.copyState==='incompatible'};
+ const status=(workshop,extra={})=>({updated,workshop,action:'',tone:'warning',...extra});
+ if(frozen)return status('快照固定文件',{updated:''});
+ const unavailable=!!c.warning||!c.installed&&c.downloaded===false;
+ if(unavailable)return status('组件文件待核对',{action:enabled?'重新获取组件':''});
+ if(enabled&&!c.installed&&c.usesWorkshop===false)return status('此配置使用本地来源',{updated:''});
+ if(row?.state==='available')return status('新版待下载',{action:'下载更新并应用'});
+ if(row?.copyState==='incompatible')return status('配置副本待适配',{label:'工坊新版需要兼容适配'});
+ if(row?.copyState==='behind'||c.needsReapply||c.bridgeRetirementNeeded){
+  return status('工坊文件已下载',{
+   label:row?.copyState==='behind'?'配置副本待应用':'组件待应用',
+   hint:!enabled?'启用后可应用更新':state.status?.running?'退出游戏后应用':'应用后下次启动生效',
+   action:enabled?'应用更新':''
+  });
+ }
+ if(row?.state==='latest'){
+  if(c.downloaded===false||row.copyState==='unknown'||(c.installed&&c.usesWorkshop===false&&row.copyState!=='current'))
+   return status('副本版本待核对');
+  const changed=row.steamUpdated&&!c.installed&&enabled;
+  return status('已是最新',{latest:true,tone:'positive',label:changed?'Steam 已更新':'',hint:changed?'完全退出游戏后重开即可':''});
+ }
+ if(row?.state==='missing')return status('工坊尚无下载记录');
+ return status(state.updates?.owner===componentUpdateOwner()?'工坊版本待核对':'正在检查工坊');
 }
 const coreComponentIds=['buddy','viewpoint','chinese'];
 const knownComponentIds=['buddy','viewpoint',...Object.keys(items)];
@@ -276,23 +282,23 @@ function componentPrerequisites(card){
 function componentCard(c){
  if(!knownComponentIds.includes(c.id))return '';
  if(knownComponentDetails[c.id])c={...c,title:knownComponentDetails[c.id][0],description:knownComponentDetails[c.id][1]};
- const support=c.id==='buddy'||c.id==='viewpoint',enabled=typeof c.enabled==='boolean'?c.enabled:!!c.configured,update=componentUpdate(c),needsReapply=c.needsReapply||c.bridgeRetirementNeeded,hasUpdate=update.tone!=='neutral'||needsReapply;
+ const support=c.id==='buddy'||c.id==='viewpoint',enabled=typeof c.enabled==='boolean'?c.enabled:!!c.configured,update=componentUpdate(c);
  const operation=support?(enabled?'disable':'enable'):(enabled?'uninstall':'install'),label=enabled?'停用':'启用',pending=state.componentOperation?.owner===modWorkspaceKey()&&state.componentOperation.component===c.id?state.componentOperation.operation:'',canManage=support&&(c.canEnable||c.canDisable||c.canUninstall),canToggle=!support||(enabled?c.canDisable:c.canEnable);
  const toggle=`<button class="${enabled?'secondary':'primary'}" aria-label="${label} ${esc(c.title)}" data-component="${esc(c.id)}" data-operation="${operation}" ${pending||!canToggle?'disabled':''}>${pending===operation?(enabled?'停用中…':'启用中…'):label}</button>`;
  const missing=(c.missingDependencies||[]).map(row=>typeof row==='string'?row:row.name||row.id).filter(Boolean),dependency=enabled&&missing.length?'<p class="component-dependencies status-negative" data-component-dependencies>依赖未就绪：'+missing.map(esc).join('、')+'</p>':'';
  const uninstall=support?`<button class="danger" data-component="${esc(c.id)}" data-operation="uninstall" ${pending||c.canUninstall!==true?'disabled':''} title="${c.canUninstall===true?'只清理当前配置的安装和启用记录；保留工坊来源、其他配置和依赖模组选择。':'当前配置没有可卸载的内容。'}">${pending==='uninstall'?'卸载中…':'卸载'}</button>`:'';
- const sourceMissing=support&&enabled&&typeof c.installed==='boolean'&&((!c.installed&&c.downloaded===false)||!!c.warning),availability=sourceMissing?'<p class="component-dependencies status-negative" data-component-source-missing>组件文件不可用；可在“来源与更新”中重新获取。</p>':'';
+ const sourceMissing=support&&enabled&&typeof c.installed==='boolean'&&((!c.installed&&c.downloaded===false)||!!c.warning),availability=sourceMissing?'<p class="component-dependencies status-negative" data-component-source-missing>当前配置的组件文件不可用。</p>':'';
  const file=c.fileVersion,version=file?.value||(file?'':c.version),local=version?(file?.field==='JAR'?'本地 JAR ':'本地模组 ')+version:file?.range==='unavailable'?'本地版本待读取':'本地版本未声明';
  const prerequisites=componentPrerequisites(c);
- const metadata=componentGameRange(file)+prerequisites.warning+`<p class="component-update-meta small">${esc(local)} · ${esc(update.workshop)}${update.updated?' · 更新于 <time>'+esc(update.updated)+'</time>':''}</p>`;
+ const metadata=componentGameRange(file)+prerequisites.warning+`<p class="component-update-meta small">${esc(local)} · ${update.latest?'<strong class="status-positive" data-component-latest>已是最新</strong>':`<span>${esc(update.workshop)}</span>`}${update.updated?' · 更新于 <time>'+esc(update.updated)+'</time>':''}</p>`;
  const fileSource=(file?.value&&file.field?`<p class="small">${file.field==='JAR'?'本地 JAR':'本地 mod.info · '+esc(file.field)} · ${esc(file.value)}</p>`:'')+prerequisites.details;
  const availabilityText=c.downloaded?'组件来源已找到':file&&file.range!=='unavailable'?'已读取本地模组说明，加载文件待核对':c.downloaded===false?'未找到可用的组件来源':'组件来源待读取';
  const previous=c.previousVersion;
  const history=previous?.stamp?`<div class="actions" data-component-previous><span class="small">上一版 <strong>${esc(previous.label)}</strong></span><button data-component="${esc(c.id)}" data-operation="rollback" ${pending?'disabled':''}>${pending==='rollback'?'正在恢复…':'恢复上一版'}</button></div>`:previous?.warning?`<p class="small status-warning">${esc(previous.warning)}</p>`:support&&c.installed&&state.status?.configurationMode==='launcher'?'<p class="small">暂无可恢复的上一版</p>':'';
  const notes=/^[1-9][0-9]{0,19}$/.test(String(c.item))?`<button data-component-notes="${esc(c.item)}">作者更新说明 ↗</button>`:'';
- const notice=hasUpdate?`<p class="component-update-notice small" data-component-update><strong class="status-${update.tone}">${esc(update.label)}</strong>${update.hint?' <span>'+esc(update.hint)+'</span>':''}</p>`:'';
- const apply=`<button data-component="${esc(c.id)}" data-operation="update" ${pending||support&&(!canManage||state.status?.running)||update.incompatible?'disabled':''}>${pending==='update'?'应用中…':'下载更新并应用'}</button>`;
- return `<article class="card component-card" data-card="${esc(c.id)}">${componentCover(c.id,c.item||items[c.id],c.title)}<div class="component-body"><div class="component-title"><h3>${esc(c.title)}</h3><span class="badge ${sourceMissing?'status-warning':enabled?'status-positive':'status-neutral'}">${sourceMissing?'已启用 · 文件缺失':enabled?'已启用':'未启用'}</span></div><p class="component-description">${esc(c.description)}</p>${metadata}${notice}${availability}${dependency}<div class="actions component-actions">${toggle}${uninstall}${update.apply?apply:''}</div><details><summary>来源与更新</summary>${!hasUpdate&&update.sourceNote?`<p class="component-version small">${esc(update.label)}</p>`:''}<p class="small">${availabilityText}</p>${c.warning?'<p class="notice small status-warning">'+esc(c.warning)+'</p>':''}${fileSource}${history}<p class="small">需要 Java 授权时，请核对文件后允许。</p><div class="actions">${update.apply?'':apply}${notes}${button('原作者工坊 ↗','openOfficial',`data-item="${esc(c.item)}"`)}</div></details></div></article>`;
+ const notice=update.label?`<p class="component-update-notice small" data-component-update><strong class="status-${update.tone}">${esc(update.label)}</strong>${update.hint?' <span>'+esc(update.hint)+'</span>':''}</p>`:'';
+ const apply=update.action?`<button data-component="${esc(c.id)}" data-operation="update" ${pending||support&&(!canManage||state.status?.running)?'disabled':''}>${pending==='update'?'应用中…':esc(update.action)}</button>`:'';
+ return `<article class="card component-card" data-card="${esc(c.id)}">${componentCover(c.id,c.item||items[c.id],c.title)}<div class="component-body"><div class="component-title"><h3>${esc(c.title)}</h3><span class="badge ${sourceMissing?'status-warning':enabled?'status-positive':'status-neutral'}">${sourceMissing?'已启用 · 文件缺失':enabled?'已启用':'未启用'}</span></div><p class="component-description">${esc(c.description)}</p>${metadata}${notice}${availability}${dependency}<div class="actions component-actions">${toggle}${uninstall}${apply}</div><details><summary>来源与更新</summary><p class="small">${availabilityText}</p>${c.warning?'<p class="notice small status-warning">'+esc(c.warning)+'</p>':''}${fileSource}${history}<p class="small">需要 Java 授权时，请核对文件后允许。</p><div class="actions">${notes}${button('原作者工坊 ↗','openOfficial',`data-item="${esc(c.item)}"`)}</div></details></div></article>`;
 }
 function components(){
  queueMicrotask(()=>checkComponentUpdates());
@@ -361,6 +367,7 @@ if(b.hasAttribute('data-core-install')||b.hasAttribute('data-addons-install')){c
 if(b.dataset.component){
  const component=b.dataset.component,operation=b.dataset.operation,support=['buddy','viewpoint'].includes(component);
  const owner=componentUpdateOwner(),card=state.status?.components.find(c=>c.id===component);
+ if(operation==='update'&&(!card||!componentUpdate(card).action))return;
  const name=component==='buddy'?'ZombieBuddy':'Viewpoint',payload={component,operation,confirmed:true};
  const roofWarning=component==='base'&&operation==='uninstall'?state.status?.components.find(c=>c.id==='roofs'&&c.configured)?.warning||'':'';
  if(support&&operation==='rollback'){
@@ -377,7 +384,10 @@ if(b.dataset.component){
  if(owner!==componentUpdateOwner())return;
  if(operation==='uninstall'&&(component==='roofs'&&card?.warning||component==='base'&&roofWarning))payload.roofRemovalAcknowledged=true;
  state.componentOperation={component,operation,owner:modWorkspaceKey()};render();let result;
- try{result=await run('componentsAction',payload);}finally{state.componentOperation=null;if(state.route==='components')render();}
+ try{
+  result=await run('componentsAction',payload);
+  if(result&&!result.cancelled&&owner===componentUpdateOwner())state.updates=null;
+ }finally{state.componentOperation=null;if(state.route==='components')render();}
  if(!result||result.cancelled||owner!==componentUpdateOwner())return;
  if(state.route==='components')void checkComponentUpdates(true,true);
  if(['install','enable','update','rollback'].includes(operation)){

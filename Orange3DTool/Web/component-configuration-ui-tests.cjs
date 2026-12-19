@@ -38,6 +38,84 @@ async function settled(page){await page.evaluate(()=>Promise.all(document.getAni
 async function save(page){await page.locator('[data-mod-save-activate]').click();await page.waitForFunction(()=>orange.state.modProfileSaveFeedback==='已保存并启用'&&!document.querySelector('[data-mod-save-activate]').disabled);}
 
 // The earlier combined-page/no-overlap requirements were superseded by the approved three-entry workflow.
+test('All seven component cards offer downloads only for a verified update',async page=>{
+ await page.evaluate(()=>{
+  const f=componentFixture;
+  f.owners.launcher[0].enabled=true;
+  for(const row of f.owners.launcher.slice(0,2))row.installed=true;
+  fx.configurationMods.launcher.push(...f.known.slice(1).map(k=>k[1]));
+  const original=chrome.webview.postMessage;
+  f.versionState='latest';
+  chrome.webview.postMessage=m=>{
+   const scoped=m.action==='configurationRequest';
+   if((scoped?m.payload.action:m.action)!=='updatesGet')return original(m);
+   const data={items:f.known.map(([key,,item])=>({item,state:f.versionState,copyState:['viewpoint','buddy'].includes(key)&&f.versionState==='latest'?'current':'',local:f.versionState==='latest'?'2':'1',remote:f.versionState==='unknown'?'':'2',updatedUtc:'2026-12-16T01:00:00Z'}))};
+   const send=()=>emitNative({id:m.id,ok:true,data:scoped?{configurationId:m.payload.id,data}:data});
+   if(f.holdVersions)f.sendHeldVersions=send;else queueMicrotask(send);
+  };
+ });
+ await page.evaluate(()=>orange.launchConfigurationUi.reload());
+ await route(page,'components');
+ const cards=page.locator('[data-card]'),latest=cards.locator('[data-component-latest]'),buttons=cards.locator('[data-operation="update"]');
+ const view=page.locator('[data-card="viewpoint"]');
+ const version=async state=>{
+  await page.evaluate(s=>componentFixture.versionState=s,state);
+  await page.locator('[data-check-updates]').click();
+  await page.waitForFunction(s=>!document.querySelector('[data-check-updates]').disabled&&orange.state.updates?.items[0]?.state===s,state);
+ };
+ await page.waitForFunction(()=>orange.state.updates?.items.length===7);
+ assert.equal(await cards.count(),7);
+ assert.equal(await buttons.count(),0,'current components must not offer a repeated update inside details');
+ assert.deepEqual(await latest.allTextContents(),Array(7).fill('已是最新'));
+ assert.ok(await latest.evaluateAll(nodes=>nodes.every(n=>{const [r,g,b]=getComputedStyle(n).color.match(/\d+/g).map(Number);return g>r&&g>b&&n.getBoundingClientRect().width>0})));
+ await view.locator('details summary').click();
+ assert.doesNotMatch(await view.innerText(),/下载更新并应用/);
+ const theme=process.env.OZL_TEST_THEME||'dark';
+ await settled(page);
+ await page.screenshot({path:path.join(output,'current-'+theme+'.png'),fullPage:true});
+ await version('unknown');
+ assert.equal(await latest.count(),0);
+ assert.equal(await buttons.count(),0);
+ await version('missing');
+ assert.equal(await latest.count(),0);
+ assert.equal(await page.getByText('下载更新并应用',{exact:true}).count(),0);
+ await version('available');
+ assert.equal(await latest.count(),0);
+ assert.deepEqual(await buttons.allTextContents(),Array(7).fill('下载更新并应用'));
+ await settled(page);
+ await page.screenshot({path:path.join(output,'available-'+theme+'.png'),fullPage:true});
+ await page.evaluate(()=>{componentFixture.versionState='latest';componentFixture.holdVersions=true;});
+ await view.getByRole('button',{name:'下载更新并应用'}).click();
+ await page.waitForFunction(()=>!!componentFixture.sendHeldVersions);
+ assert.equal(await view.locator('[data-operation="update"]:enabled').count(),0,'do not allow another download while confirming');
+ await page.evaluate(()=>componentFixture.sendHeldVersions());
+ await view.getByText('已是最新',{exact:true}).waitFor();
+ assert.equal(await buttons.count(),0);
+ assert.equal(await page.evaluate(()=>componentFixture.calls.filter(c=>c.action==='componentsAction'&&c.payload.operation==='update').length),1);
+ await page.evaluate(()=>{
+  const rows=orange.state.updates.items;
+  const cards=orange.state.status.components;
+  rows.find(r=>r.item==='3809306528').copyState='unknown';
+  rows.find(r=>r.item==='3619862853').copyState='incompatible';
+  Object.assign(cards.find(c=>c.id==='models'),{enabled:false,configured:false,downloaded:false,warning:'文件已移走'});
+  Object.assign(cards.find(c=>c.id==='trees'),{enabled:true,usesWorkshop:false});
+  Object.assign(cards.find(c=>c.id==='chinese'),{enabled:true,needsReapply:true});
+  orange.render();
+ });
+ await page.setViewportSize({width:940,height:850});
+ await view.getByText('副本版本待核对',{exact:true}).waitFor();
+ assert.equal(await latest.count(),2,'unverified, incompatible, missing, local and unapplied versions cannot be current');
+ assert.deepEqual(await buttons.allTextContents(),['应用更新']);
+ await settled(page);
+ await page.screenshot({path:path.join(output,'uncertain-'+theme+'.png')});
+ await page.evaluate(()=>{
+  orange.state.updates.items.find(r=>r.item==='3809306528').copyState='behind';
+  Object.assign(orange.state.status.components.find(c=>c.id==='viewpoint'),{enabled:false,configured:false});
+  orange.render();
+ });
+ await view.getByText('启用后可应用更新',{exact:true}).waitFor();
+ assert.equal(await view.locator('[data-operation="update"]').count(),0);
+});
 test('Workshop notices distinguish download, newly downloaded files and configuration copy',async page=>{
  await page.evaluate(()=>{
   componentFixture.owners.launcher[0].enabled=true;
@@ -86,9 +164,12 @@ test('Workshop notices distinguish download, newly downloaded files and configur
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.screenshot({path:path.join(output,`workshop-notices-${theme}-common.png`)});
  await page.evaluate(()=>workshopNoticeFixture.revision=3);
- await card('buddy').getByRole('button',{name:'下载更新并应用',exact:true}).click();
+ assert.equal(await card('buddy').getByText('已是最新',{exact:true}).count(),0);
+ await card('buddy').getByRole('button',{name:'应用更新',exact:true}).click();
  await card('shelves').getByText('Steam 已更新',{exact:true}).waitFor();
  assert.equal(await card('buddy').getByText('配置副本待应用',{exact:true}).count(),0);
+ await card('buddy').getByText('已是最新',{exact:true}).waitFor();
+ assert.equal(await card('buddy').locator('[data-operation="update"]').count(),0);
  assert.equal(await page.evaluate(()=>componentFixture.calls.filter(x=>x.action==='componentsAction'&&x.payload.operation==='update').length),1);
  await page.evaluate(()=>workshopNoticeFixture.revision=4);
  await page.locator('[data-check-updates]').click();
