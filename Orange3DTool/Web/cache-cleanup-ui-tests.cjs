@@ -6,6 +6,20 @@ const tests=[{name:'full multiplayer cleanup requires selected option and explic
   await route(page,'maintenance');
   const option=page.locator('[data-cache-all]');
   assert.equal(await option.isChecked(),false);
+  for(const width of [1180,960,733,520]){
+   await page.setViewportSize({width,height:648});
+   const alignment=await option.evaluate(box=>{
+    const label=box.closest('label'),range=document.createRange();
+    range.selectNodeContents([...label.childNodes].find(n=>n.nodeType===3&&n.textContent.trim()));
+    const first=range.getClientRects()[0],square=box.getBoundingClientRect();
+    const caption=document.createRange();
+    caption.selectNodeContents(document.querySelector('[data-maintenance="cache"]'));
+    return {dy:(square.top+square.bottom-first.top-first.bottom)/2,lines:caption.getClientRects().length};
+   });
+   assert.ok(Math.abs(alignment.dy)<=2,'checkbox must align to the first line at '+width+'px');
+   assert.equal(alignment.lines,1,'cache action label must fit on one line at '+width+'px');
+  }
+  await page.setViewportSize({width:1100,height:760});
   await page.locator('[data-maintenance="cache"]').click();
   assert.match(await page.locator('#confirm-body').textContent(),/角色.*保留/);
   await page.locator('#confirm-no').click();
