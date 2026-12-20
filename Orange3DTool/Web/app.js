@@ -505,8 +505,85 @@ async function sortSaveWorkspace(){
  finally{if(state.saveSortOwner===owner&&state.saveSortEpoch===ownerEpoch){state.saveSorting=false;state.saveSortOwner=null;}if(state.route==='saves')render();disable();}
 }
 function servers(){return serverPage();}
-function serverDialog(id,seed={}){if(!state.servers){notify('请先读取服务器列表，再编辑连接。');return;}const snapshotStamp=state.servers.stamp,existingIds=new Set(state.servers.servers.map(row=>row.id));const s=state.servers?.servers.find(s=>s.id===id)||{id:'',port:16261,queryPort:0,useSteamRelay:false,...seed};const dialog=document.createElement('dialog');dialog.id='server-editor';dialog.innerHTML=`<h2>${s.id?'编辑':'添加'}服务器</h2><form id="server-form"><div class="server-fields">${[['name','显示名称','text'],['host','IP / 域名','text'],['port','游戏端口','number'],['serverPassword','服务器密码（可选）','password'],['username','角色账号','text'],['userPassword','角色密码','password'],['queryPort','查询端口（0 自动）','number'],['description','私人备注','text']].map(([key,label,type])=>`<label>${label}<input id="server-${key}" name="${key}" type="${type}" value="${type==='password'?'':esc(s[key]??'')}" ${type==='password'?'autocomplete="new-password" placeholder="'+(s['has'+key[0].toUpperCase()+key.slice(1)]?'已保存；留空保留':'未设置')+'"':key==='port'?'min="1" max="65535" required':key==='queryPort'?'min="0" max="65535"':key==='name'||key==='host'?'required maxlength="255"':'maxlength="4096"'}></label>`).join('')}</div><label class="relay"><input id="server-relay" type="checkbox" ${s.useSteamRelay?'checked':''}> 使用 Steam 中继</label><p class="small">密码默认隐藏。编辑时留空保留；需要清除已保存密码可勾选对应项。</p><div class="actions"><label><input id="clear-userPassword" type="checkbox">清除角色密码</label><label><input id="clear-serverPassword" type="checkbox">清除服务器密码</label></div><div class="actions section"><button type="button" data-server-close>返回</button><button type="submit" class="primary" data-server-write>保存服务器</button></div></form>`;document.body.append(dialog);cancelChangedLaunch();dialog.showModal();disable();dialog.addEventListener('close',()=>dialog.remove());$('#server-form').addEventListener('submit',async e=>{e.preventDefault();if(state.busy)return;const payload={id:s.id,stamp:snapshotStamp,useSteamRelay:$('#server-relay').checked};for(const key of ['name','host','port','queryPort','username','description'])payload[key]=['port','queryPort'].includes(key)?Number($('#server-'+key).value):$('#server-'+key).value;for(const key of ['userPassword','serverPassword'])if($('#clear-'+key).checked)payload[key]='';else if($('#server-'+key).value)payload[key]=$('#server-'+key).value;const connecting=dialog.dataset.recommendedConnection==='true',connectionScope=connecting?serverConnectionScope():null;const result=await persistEditor('serverUpsert',payload,async()=>{dialog.close();dialog.remove();await load('servers');});if(result&&connecting&&serverConnectionCurrent(connectionScope)){const written=(result.servers||[]).filter(row=>payload.id?row.id===payload.id:!existingIds.has(row.id));if(written.length===1&&state.servers?.servers.some(row=>row.id===written[0].id))await launchExperience('server',written[0].id);else notify('服务器已保存，请在个人列表选择连接。');}});}
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.dataset.profilesRefresh){await load(b.dataset.profilesRefresh);if(b.dataset.profilesRefresh==='modProfiles')await load('modCatalog',true);return;}if(b.hasAttribute('data-save-editor-back')){if(state.loading.saveDetail)await cancelSaveRead();else{state.saveEditorOpen=false;render();}return;}if(b.hasAttribute('data-save-read-cancel')){await cancelSaveRead();return;}if(b.hasAttribute('data-save-read-retry')){await readSave(state.saveReadTarget);return;}if(b.dataset.saveOpen){if(saveEditorCurrent()&&state.saveDetail.id===b.dataset.saveOpen){state.saveEditorOpen=true;render();return;}if(state.saveDirty&&!await confirm('放弃未保存修改？','切换存档会放弃当前编辑。'))return;await readSave(b.dataset.saveOpen);return;}if(b.hasAttribute('data-save-reread')){if(state.saveDirty&&!await confirm('重新读取此存档？','放弃未保存修改并读取最新清单。'))return;await readSave(state.saveDetail.id,true);return;}for(const [key,delta] of [['modUp',-1],['modDown',1],['modRemove',0],['modAdd',2]])if(b.dataset[key]){if(!saveEditorCurrent()||state.saveDetail.editable===false||saveSavingCurrent()||saveSortingCurrent())return;const id=b.dataset[key],i=state.saveMods.indexOf(id);if(delta!==2&&i<0)return;if(delta===2){if(i<0)state.saveMods.push(id);}else if(delta===0){state.saveMods.splice(i,1);}else if(i+delta>=0&&i+delta<state.saveMods.length){[state.saveMods[i],state.saveMods[i+delta]]=[state.saveMods[i+delta],state.saveMods[i]];}state.saveDirty=true;render();return;}if(b.hasAttribute('data-save-write')){await saveCurrentMods();return;}if(b.dataset.profileLaunch){if(b.dataset.profileLaunch==='save'&&state.saveDirty){notify('请先保存或重新读取未保存的存档编辑。');return;}await run('profileLaunch',{kind:b.dataset.profileLaunch,id:b.dataset.id});return;}if(b.hasAttribute('data-server-new')){if(!state.servers)await load('servers');serverDialog('');return;}if(b.dataset.serverEdit){serverDialog(b.dataset.serverEdit);return;}if(b.hasAttribute('data-server-close')){$('#server-editor').close();return;}if(b.dataset.serverQuery){queueVisibleServerMetrics(b.dataset.serverQuery);return;}if(b.dataset.serverDelete){if(!await confirm('删除保存的服务器？','只删除本工具保存的连接配置。'))return;const result=await run('serverDelete',{id:b.dataset.serverDelete,stamp:state.servers.stamp});if(result)await load('servers');}});
+function sameServer(a,b){return !!a?.host&&!!b?.host&&a.port===b.port&&a.host.toLowerCase()===b.host.toLowerCase();}
+function serverDialog(id,seed={},connecting=false){
+ const snapshot=state.servers||(connecting?state.actual.servers:null);
+ if(!snapshot){notify('请先读取服务器列表，再编辑连接。');return;}
+ const existingIds=new Set(snapshot.servers.map(row=>row.id)),scope=connecting?serverConnectionScope():null;
+ const s=id?snapshot.servers.find(row=>row.id===id):{id:'',port:16261,queryPort:0,useSteamRelay:false,...seed};
+ if(!s){notify('服务器配置已改变，请刷新后重试。');return;}
+ const editLogin=connecting&&!!s.id&&!!s.username;
+ const dialog=document.createElement('dialog');dialog.id='server-editor';
+ const field=(key,label,type='text')=>{
+  const stored=type==='password'&&s['has'+key[0].toUpperCase()+key.slice(1)];
+  const attrs=type==='password'?`autocomplete="new-password" maxlength="1024" placeholder="${stored?'已保存，留空保留':'未设置'}"`:
+   key==='port'?'min="1" max="65535" required':key==='queryPort'?'min="0" max="65535"':
+   key==='username'?`maxlength="128" autocomplete="off" ${connecting?'required':''} ${editLogin?'readonly':''}`:
+   key==='name'||key==='host'?'required maxlength="255"':'maxlength="4096"';
+  return `<label>${label}<input id="server-${key}" name="${key}" type="${type}" value="${type==='password'?'':esc(s[key]??'')}" ${attrs}></label>`;
+ };
+ const name=field('name','显示名称'),host=field('host','IP / 域名'),port=field('port','游戏端口','number');
+ const login=field('username','角色账号')+field('userPassword','角色密码','password');
+ const password=field('serverPassword','服务器密码（可选）','password');
+ const other=field('queryPort','查询端口（0 自动）','number')+field('description','私人备注');
+ const relay=`<label class="relay"><input id="server-relay" type="checkbox" ${s.useSteamRelay?'checked':''}> 使用 Steam 中继</label>`;
+ const title=connecting?(editLogin?'修改已保存的密码':'输入账号密码'):(s.id?'编辑服务器':'添加服务器');
+ const fields=connecting?`<p class="server-login-target">${esc(s.name)} · ${esc(s.host)}:${esc(s.port)}</p>
+  <div class="server-fields">${login}</div>
+  <p class="small">账号保存在个人列表，密码由当前 Windows 用户加密保存。${editLogin?'留空保留原密码，不会更改服务器上的密码。':'添加账号不会覆盖其他角色。'}</p>
+  ${editLogin?`<div class="server-fields">${password}</div>`:`<div class="server-fields">${password}${name}${host}${port}</div>
+   <details class="server-login-more"><summary>查询端口、备注与 Steam 中继</summary><div class="server-fields">${other}</div>${relay}</details>`}`:
+  `<div class="server-fields">${name}${host}${port}${password}${login}${other}</div>${relay}
+   <p class="small">密码默认隐藏。编辑时留空保留；需要清除已保存密码可勾选对应项。</p>
+   <div class="actions"><label><input id="clear-userPassword" type="checkbox">清除角色密码</label><label><input id="clear-serverPassword" type="checkbox">清除服务器密码</label></div>`;
+ dialog.innerHTML=`<h2 id="server-editor-title">${title}</h2><form id="server-form">${fields}
+  <p class="error-text" role="alert" data-server-editor-error hidden></p>
+  <div class="actions section"><button type="button" data-server-close>${connecting?'取消':'返回'}</button><button type="submit" class="primary" data-server-write>${connecting?(editLogin?'保存密码':'保存并连接'):'保存服务器'}</button></div></form>`;
+ dialog.setAttribute('aria-labelledby','server-editor-title');
+ if(connecting)dialog.dataset.recommendedConnection='true';
+ document.body.append(dialog);cancelChangedLaunch();dialog.showModal();disable();
+ const input=key=>dialog.querySelector('#server-'+key),error=dialog.querySelector('[data-server-editor-error]');
+ const report=text=>{error.textContent=text;error.hidden=!text;};
+ if(connecting)input(editLogin?'userPassword':'username').focus();
+ dialog.addEventListener('close',()=>dialog.remove());
+ dialog.addEventListener('cancel',event=>{
+  if(event.defaultPrevented)return;
+  event.preventDefault();dialog.close();dialog.remove();
+ });
+ dialog.querySelector('form').addEventListener('submit',async e=>{
+  e.preventDefault();if(state.busy||editorSaves.has('serverUpsert')||!dialog.open)return;
+  if(connecting&&!serverConnectionCurrent(scope)){report('当前页面或启动配置已改变，请取消后重新连接。');return;}
+  const payload={id:s.id,stamp:snapshot.stamp,useSteamRelay:editLogin?!!s.useSteamRelay:input('relay').checked};
+  for(const key of ['name','host','port','queryPort','username','description']){
+   const value=editLogin?s[key]:input(key).value;
+   payload[key]=['port','queryPort'].includes(key)?Number(value||0):value??'';
+  }
+  if(connecting&&!editLogin){
+   payload.username=payload.username.trim();
+   if(!payload.username){report('请输入角色账号。');input('username').focus();return;}
+   if(snapshot.servers.some(row=>row.id!==s.id&&sameServer(row,payload)&&row.username===payload.username)){
+    report('这个账号已保存，请取消后选择已有账号，或使用“修改密码”。');return;
+   }
+  }
+  for(const key of ['userPassword','serverPassword']){
+   if(dialog.querySelector('#clear-'+key)?.checked)payload[key]='';
+   else if(input(key).value)payload[key]=input(key).value;
+  }
+  const options={};
+  report('');
+  const result=await persistEditor('serverUpsert',payload,async()=>{
+   dialog.close();dialog.remove();await load('servers');
+  },options);
+  if(!result){if(dialog.open)report(options.error||'未能保存，请重试。');return;}
+  if(connecting&&serverConnectionCurrent(scope)){
+   const written=(result.servers||[]).filter(row=>payload.id?row.id===payload.id:!existingIds.has(row.id));
+   const saved=written.length===1&&state.servers?.servers.find(row=>row.id===written[0].id);
+   if(saved&&sameServer(saved,payload)&&saved.username===payload.username)await launchExperience('server',saved.id);
+   else notify('服务器已保存，请在个人列表选择连接。');
+  }
+ });
+}
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.dataset.profilesRefresh){await load(b.dataset.profilesRefresh);if(b.dataset.profilesRefresh==='modProfiles')await load('modCatalog',true);return;}if(b.hasAttribute('data-save-editor-back')){if(state.loading.saveDetail)await cancelSaveRead();else{state.saveEditorOpen=false;render();}return;}if(b.hasAttribute('data-save-read-cancel')){await cancelSaveRead();return;}if(b.hasAttribute('data-save-read-retry')){await readSave(state.saveReadTarget);return;}if(b.dataset.saveOpen){if(saveEditorCurrent()&&state.saveDetail.id===b.dataset.saveOpen){state.saveEditorOpen=true;render();return;}if(state.saveDirty&&!await confirm('放弃未保存修改？','切换存档会放弃当前编辑。'))return;await readSave(b.dataset.saveOpen);return;}if(b.hasAttribute('data-save-reread')){if(state.saveDirty&&!await confirm('重新读取此存档？','放弃未保存修改并读取最新清单。'))return;await readSave(state.saveDetail.id,true);return;}for(const [key,delta] of [['modUp',-1],['modDown',1],['modRemove',0],['modAdd',2]])if(b.dataset[key]){if(!saveEditorCurrent()||state.saveDetail.editable===false||saveSavingCurrent()||saveSortingCurrent())return;const id=b.dataset[key],i=state.saveMods.indexOf(id);if(delta!==2&&i<0)return;if(delta===2){if(i<0)state.saveMods.push(id);}else if(delta===0){state.saveMods.splice(i,1);}else if(i+delta>=0&&i+delta<state.saveMods.length){[state.saveMods[i],state.saveMods[i+delta]]=[state.saveMods[i+delta],state.saveMods[i]];}state.saveDirty=true;render();return;}if(b.hasAttribute('data-save-write')){await saveCurrentMods();return;}if(b.dataset.profileLaunch){if(b.dataset.profileLaunch==='save'&&state.saveDirty){notify('请先保存或重新读取未保存的存档编辑。');return;}await run('profileLaunch',{kind:b.dataset.profileLaunch,id:b.dataset.id});return;}if(b.hasAttribute('data-server-new')){if(!state.servers)await load('servers');serverDialog('');return;}if(b.dataset.serverEdit){serverDialog(b.dataset.serverEdit);return;}if(b.hasAttribute('data-server-close')){const editor=b.closest('#server-editor');if(editor&&!editorSaves.has('serverUpsert')){editor.close();editor.remove();}return;}if(b.dataset.serverQuery){queueVisibleServerMetrics(b.dataset.serverQuery);return;}if(b.dataset.serverDelete){if(!await confirm('删除保存的服务器？','只删除本工具保存的连接配置。'))return;const result=await run('serverDelete',{id:b.dataset.serverDelete,stamp:state.servers.stamp});if(result)await load('servers');}});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-profile-recover]');if(!b||b.disabled||state.busy||state.coreApplying)return;await run('profileRecover',{});});
 // Local display data stays separate from editable drafts and native secrets.
 function asList(value){return Array.isArray(value)?value:typeof value==='string'?value.split(/[;,]/).map(s=>s.trim()).filter(Boolean):[];}
@@ -1138,16 +1215,55 @@ function serverConnectionScope(){return {owner:modWorkspaceKey(),ownerEpoch:laun
 function serverConnectionCurrent(scope){return !!scope&&scope.owner===modWorkspaceKey()&&scope.ownerEpoch===launchConfigurationUi.model.epoch&&scope.route===state.route&&scope.hash===location.hash&&scope.navigation===(state.serverNavigationRevision||0);}
 function serverLaunchScope(){return {...serverConnectionScope(),id:state.launchId};}
 function serverLaunchCurrent(scope){return serverConnectionCurrent(scope)&&state.launchKind==='server'&&scope.id===state.launchId;}
+function serverAccountBar(server,accounts){
+ if(!server?.username)return '';
+ const account=accounts.length>1?
+  `<select data-account-select aria-label="选择角色账号">${accounts.map(row=>`<option value="${esc(row.id)}" ${row.id===server.id?'selected':''}>${esc(row.username)}</option>`).join('')}</select>`:
+  `<strong title="${esc(server.username)}">${esc(server.username)}</strong>`;
+ return `<div class="server-account-bar"><div>角色账号 ${account}<span>${server.hasUserPassword?'密码已保存':'未保存密码'}</span></div>
+  <div class="actions"><button type="button" data-account-add>添加账号</button><button type="button" data-account-edit>${server.hasUserPassword?'修改密码':'设置密码'}</button></div></div>`;
+}
 function chooseServerComponents(scope){
  const identity=attemptIdentity(),drafts=launchDraftIdentity(),intent=launchIntentIdentity(),rows=state.servers?.servers||state.actual.servers?.servers||[],server=rows.find(row=>row.id===scope.id),configuration=launchConfigurationUi.model.selected;
  const components=[...new Map((state.status?.components||[]).filter(row=>row.configured).map(row=>[row.id,row])).values()];
  const hasBuddy=state.status?.configurationMode!=='vanilla'&&(state.status?.buddyFiles===true||components.some(row=>row.id==='buddy'||row.id==='ZombieBuddy'));
  const dialog=document.createElement('dialog');dialog.id='server-components-dialog';dialog.setAttribute('aria-labelledby','server-components-title');dialog.setAttribute('aria-describedby','server-components-help');
- dialog.innerHTML=`<div class="server-components-heading"><span class="eyebrow">连接服务器</span><h2 id="server-components-title">选择本次连接的组件</h2><p class="server-components-target">${esc(server?.name||scope.id)}<span>当前配置 · ${esc(configuration?.name||state.status?.configurationName||'启动器配置')}</span></p></div><p id="server-components-help">仅用于这次连接，不改变已保存的组件设置。</p><div class="server-components-options"><button type="button" data-server-components-choice="follow-server"><span class="server-components-option-title">跟随服务器 <small>推荐</small></span><span>按服务器提供的模组清单和顺序加载。</span><span>${hasBuddy?'保留 Buddy 加载支持，不卸载本地组件。':'本地组件保持原设置；此配置尚未启用 Buddy。'}</span></button><button type="button" data-server-components-choice="force-local"><span class="server-components-option-title">强制加载本地组件</span><span>连接时保留当前配置中所有已启用的本地组件。</span><span>由你决定与服务器搭配使用的方式。</span></button></div><p class="server-components-warning">部分服务器不支持 3D 组件，强制加载可能出现游戏红字报错。</p><p class="server-components-permission">${hasBuddy?'服务器新增的 JAR 仍由 Buddy 在游戏内弹窗请求授权，请按游戏提示决定。':'此配置未启用 Buddy，服务器 Java 模组无法授权或加载；普通模组仍可跟随服务器。'}</p><details data-server-components-inventory><summary>当前已启用的本地组件 · ${components.length} 项</summary>${components.length?'<ul>'+components.map(row=>'<li>'+esc(row.title||row.id)+'</li>').join('')+'</ul>':'<p>当前配置未启用本地组件。</p>'}</details><div class="server-components-footer"><span>取消后不会启动游戏</span><button type="button" data-server-components-cancel>取消连接</button></div>`;
+ const accounts=server?rows.filter(row=>row.username&&sameServer(row,server)):[];
+ const models=components.some(row=>row.id==='models'||row.id==='PZVoxelStudioViewpoint'||String(row.item)==='3810302175');
+ const risk=models?'本地 3D 模型包带有 Lua 脚本。':'部分 3D 组件包含 Lua 脚本。';
+ dialog.innerHTML=`<div class="server-components-heading">
+   <h2 id="server-components-title">${server?.username?'确认账号和组件':'选择本次连接的组件'}</h2>
+   <button type="button" data-server-components-cancel>取消连接</button>
+  </div>
+  <p class="server-components-target">${esc(server?.name||scope.id)}<span>当前配置 · ${esc(configuration?.name||state.status?.configurationName||'启动器配置')}</span></p>
+  ${serverAccountBar(server,accounts)}
+  <p id="server-components-help">选择加载方式后立即连接，不改变本地组件设置。</p>
+  <div class="server-components-options">
+   <button type="button" data-server-components-choice="follow-server"><span class="server-components-option-title">跟随服务器 <small>推荐</small></span><span>按服务器清单加载，不追加本地模型包。</span><span>${hasBuddy?'保留 Buddy 加载支持，不卸载本地组件。':'本地组件保持原设置；此配置尚未启用 Buddy。'}</span></button>
+   <button type="button" data-server-components-choice="force-local"><span class="server-components-option-title">强制加载本地组件</span><span>在服务器清单之外追加已启用的本地组件。</span><span>仅在服务器明确支持时使用。</span></button>
+  </div>
+  <p class="server-components-warning">${risk}服务器没有对应文件时，游戏会报错并断开连接。请优先选择“跟随服务器”。</p>
+  <p class="server-components-permission">${hasBuddy?'服务器新增的 JAR 仍由 Buddy 在游戏内弹窗请求授权，请按游戏提示决定。':'此配置未启用 Buddy，服务器 Java 模组无法授权或加载；普通模组仍可跟随服务器。'}</p>
+  <details data-server-components-inventory><summary>当前已启用的本地组件 · ${components.length} 项</summary>${components.length?'<ul>'+components.map(row=>`<li>${esc(row.title||row.id)}</li>`).join('')+'</ul>':'<p>当前配置未启用本地组件。</p>'}</details>
+ `;
  return new Promise(resolve=>{
   let settled=false;const choice={scope,current:()=>serverLaunchCurrent(scope)&&identity===attemptIdentity()&&intent===launchIntentIdentity()&&drafts===launchDraftIdentity()&&!hasUnsavedDrafts({includeModProfiles:false}),cancel:()=>finish(null)};
   const finish=value=>{if(settled)return;settled=true;if(state.serverComponentChoice===choice)state.serverComponentChoice=null;dialog.onclick=null;dialog.oncancel=null;dialog.onclose=null;if(dialog.open)dialog.close();dialog.remove();resolve(value);};
-  dialog.onclick=event=>{const button=event.target.closest('button');if(!button)return;if(button.hasAttribute('data-server-components-cancel'))finish(null);else if(button.dataset.serverComponentsChoice)finish(dialog.isConnected&&dialog.open&&choice.current()?button.dataset.serverComponentsChoice:null);};
+  const active=()=>!settled&&dialog.isConnected&&dialog.open&&choice.current();
+  dialog.querySelector('[data-account-select]')?.addEventListener('change',event=>{
+   const account=accounts.find(row=>row.id===event.target.value);
+   if(!active()||!account){finish(null);return;}
+   finish(null);void launchExperience('server',account.id);
+  });
+  dialog.onclick=event=>{
+   const button=event.target.closest('button');if(!button||button.disabled)return;
+   if(button.hasAttribute('data-server-components-cancel'))finish(null);
+   else if(button.matches('[data-account-add],[data-account-edit]')){
+    if(!active()||!server){finish(null);return;}
+    const {name,host,port,queryPort,useSteamRelay}=server;
+    finish(null);serverDialog(button.hasAttribute('data-account-edit')?server.id:'',{name,host,port,queryPort:queryPort||0,useSteamRelay:!!useSteamRelay},true);
+   }else if(button.dataset.serverComponentsChoice)finish(active()?button.dataset.serverComponentsChoice:null);
+  };
   dialog.oncancel=event=>{event.preventDefault();finish(null);};dialog.onclose=()=>finish(null);state.serverComponentChoice=choice;document.body.append(dialog);
   try{dialog.showModal();dialog.querySelector('[data-server-components-choice="follow-server"]').focus();}catch{finish(null);notify('连接选择窗口未能打开，请重试。');}
  });
@@ -1550,7 +1666,16 @@ const libraryUi=(()=>{
  function closeRecommendedDetail(){model.recommendedDetailId='';render();document.querySelector('main').scrollTop=model.recommendedScroll||0;}
  function paintRecommendedCards(){if(state.route!=='servers'||state.serverTab!=='recommended')return;if(model.recommendedDetailId){const current=$('[data-recommended-detail]');if(!current||current.dataset.recommendedDetail!==model.recommendedDetailId)return;const template=document.createElement('template');template.innerHTML=recommendedDetailPage();const next=template.content.querySelector('[data-recommended-detail]');for(const selector of ['.server-detail-heading>div','[data-recommended-detail-live]','[data-recommended-public]','[data-recommended-query-warning]']){const target=current.querySelector(selector),value=next?.querySelector(selector);if(target&&value)patchServerContent(target,value);}disable();return;}const current=$('#page .recommended-grid');if(!current)return;const template=document.createElement('template');template.innerHTML=recommendedPage();const next=template.content.querySelector('.recommended-grid');if(next){patchServerContent(current,next);disable();}}
  async function importRecommendation(id){const row=model.recommended?.servers.find(value=>value.id===id);if(!row||blocked())return;if(!state.servers)await load('servers');const saved=state.servers?.servers.find(value=>value.host.toLowerCase()===row.host.toLowerCase()&&value.port===row.port);serverDialog(saved?.id||'',{name:model.queries[id]?.name||row.name,host:row.host,port:row.port,queryPort:row.queryPort||0,useSteamRelay:!!row.useSteamRelay,description:row.description||''});const dialog=$('#server-editor');if(dialog){dialog.querySelector('h2').textContent='导入个人列表';dialog.querySelector('[data-server-write]').textContent='保存到个人列表';}}
- async function connectRecommendation(id){const row=model.recommended?.servers.find(value=>value.id===id),scope=serverConnectionScope();if(!row||blocked())return;if(!state.servers)await load('servers');if(!serverConnectionCurrent(scope))return;const saved=state.servers?.servers.find(value=>value.host.toLowerCase()===row.host.toLowerCase()&&value.port===row.port);if(saved?.username){await launchExperience('server',saved.id);return;}serverDialog(saved?.id||'',{name:model.queries[id]?.name||row.name,host:row.host,port:row.port,queryPort:row.queryPort||0,useSteamRelay:!!row.useSteamRelay,description:row.description||''});const dialog=$('#server-editor');if(dialog){dialog.dataset.recommendedConnection='true';dialog.querySelector('h2').textContent='连接服务器';dialog.querySelector('[data-server-write]').textContent='保存并连接';}}
+ async function connectRecommendation(id){
+  const row=model.recommended?.servers.find(value=>value.id===id),scope=serverConnectionScope();
+  if(!row||blocked())return;
+  if(!state.servers)await load('servers');
+  if(!serverConnectionCurrent(scope)||state.serverComponentChoice||$('#server-editor'))return;
+  const matches=(state.servers?.servers||[]).filter(value=>sameServer(value,row));
+  const saved=matches.find(value=>value.username&&state.launchKind==='server'&&value.id===state.launchId)||matches.find(value=>value.username)||matches[0];
+  if(saved?.username){await launchExperience('server',saved.id);return;}
+  serverDialog(saved?.id||'',{name:model.queries[id]?.name||row.name,host:row.host,port:row.port,queryPort:row.queryPort||0,useSteamRelay:!!row.useSteamRelay,description:row.description||''},true);
+ }
  function showRecommendationImage(id,index){const row=model.recommended?.servers.find(value=>value.id===id),images=recommendationImages(row),image=images[index];if(!image)return;const dialog=document.createElement('dialog');dialog.className='recommendation-image-dialog';dialog.innerHTML=`<div class="row"><h2>${esc(row.name)} · 截图 ${index+1}</h2><button type="button">关闭图片</button></div><img src="${esc(image)}" alt="服务器截图 ${index+1}" referrerpolicy="no-referrer">`;dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();}
  function backupSettingsPanel(){const settings=model.backupSettings;if(!settings)return '';return `<section class="card section backup-settings"><div class="row"><h2>自动备份</h2><span class="small">${settings.afterExit?'游戏退出后备份':'手动备份'}</span></div><div class="backup-setting-fields"><label class="checkbox"><input data-backup-auto type="checkbox" ${settings.afterExit?'checked':''}> 游戏退出后自动备份</label><label>自动备份保留数量<input data-backup-retention type="number" min="0" max="10000" value="${esc(settings.retention)}"></label></div><div class="row"><p class="backup-directory">${esc(settings.directory)}</p><div class="actions"><button data-backup-directory>更换位置</button><button data-backup-settings-save>保存设置</button></div></div>${settings.lastMessage?`<p class="small">${esc(settings.lastMessage)}</p>`:''}</section>`;}
  async function loadBackupSettings(){const epoch=model.epoch;try{const result=await request('backupSettings');if(epoch===model.epoch){model.backupSettings=result;if(state.route==='saves')render();}}catch(e){model.backupError=e.message;}}
