@@ -39,7 +39,10 @@ class PublisherSigningTests(unittest.TestCase):
                 '-SigningKey', str(root / 'missing-update-key.xml'), '-OutputDirectory', str(root / 'output')],
                 capture_output=True, text=True, encoding='utf-8', errors='replace')
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('missing-update-key.xml', result.stdout + result.stderr)
+            # Windows PowerShell wraps long error paths at the console width.
+            diagnostic = ''.join((result.stdout + result.stderr).split())
+            self.assertIn('missing-update-key.xml', diagnostic)
+            self.assertIn('FileNotFoundException', diagnostic)
             self.assertNotIn('Join-Path', result.stdout + result.stderr)
             self.assertFalse((root / 'output').exists())
 

@@ -16,6 +16,7 @@ import uuid
 from urllib.request import Request, urlopen
 
 from prepare_release import load_json, prepare_velopack_release
+from release_protection import confirm_before_promotion, protect_release
 
 BASE = '/var/www/ozl'
 FEED_NAMES = ('releases.win.json', 'velopack-manifest.json', 'velopack-manifest.sig')
@@ -197,12 +198,12 @@ def publish(source, legacy, public_key, expected_current, evidence, *, remote_fa
         artifact_root = mirror / 'releases' / ('v' + version)
         artifacts = {p.name:p.read_bytes() for p in artifact_root.iterdir()}
         if len(artifacts) != 10: raise ValueError('Expected exactly ten immutable files')
-        if verified_artifacts is not None:
-            actual_hashes = {name: sha(content) for name, content in artifacts.items()}
-            frozen_hashes = {name: value.lower() for name, value in verified_artifacts.items()}
-            if actual_hashes != frozen_hashes:
-                raise ValueError('Publication bytes differ from the Windows-verified release; verify the frozen candidate again')
-        mutable = {'updates/velopack/latest/' + n:(mirror/'updates/velopack/latest'/n).read_bytes() for n in FEED_NAMES}
+        actual_hashes = {name: sha(content) for name, content in artifacts.items()}
+        frozen_hashes = {name: value.lower() for name, value in (verified_artifacts or {}).items()}
+        if actual_hashes != frozen_hashes:
+            raise ValueError('Publication bytes differ from the Windows-verified release; verify the frozen candidate again')
+        scan = protect_release(artifact_root, source, frozen_hashes, evidence)
+        mutable = {'updates/velopack/latest/' + n:artifacts[n] for n in FEED_NAMES}
         final = BASE + '/releases/v' + version
         token = uuid.uuid4().hex
         staging = BASE + '/releases/.v' + version + '-staging-' + token
@@ -255,6 +256,8 @@ def publish(source, legacy, public_key, expected_current, evidence, *, remote_fa
                 for name,content in artifacts.items(): remote.write(staging+'/'+name, content)
                 staged_hashes = {staging+'/'+n:sha(b) for n,b in artifacts.items()}
                 if remote.hashes(staged_hashes) != staged_hashes: raise ValueError('Staged immutable hash mismatch')
+            confirm_before_promotion(artifact_root, source, frozen_hashes, scan, receipt)
+            if not existing:
                 remote.rename(staging, final)
             if remote.hashes(expected_hashes) != expected_hashes: raise ValueError('Immutable release hash mismatch')
             if remote.snapshot(excluded) != before or remote.resolve_current() != expected_current:

@@ -8,7 +8,7 @@ import stat
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import test_velopack_release as fixtures
 
@@ -78,6 +78,18 @@ class PublishSoftwareTests(fixtures.VelopackReleaseTests):
         self.remote = MemoryRemote(self.legacy)
         self.evidence = self.root / 'evidence.json'
         self.connections = 0
+        self.verified = {p.name: publisher.sha(p.read_bytes()) for p in self.source.iterdir()}
+        # Only substitute the Windows service. Keep real manifest, copy and digest checks.
+        self.scanner = self.enterContext(patch('release_protection.scan_mirror'))
+        self.scanner.side_effect = self.clean_scan
+
+    def clean_scan(self, stage, source, *, review_since=None):
+        self.assertNotEqual(stage.resolve(), source.resolve())
+        self.assertEqual(source.resolve(), self.source.resolve())
+        self.assertEqual(stage.parent.name, 'releases')
+        self.assertFalse((stage / self.package).samefile(source / self.package))
+        return dict(exitCode=0, output=f'Scanning {stage} found no threats.', checkpoint=123,
+                    active=True, completed=True, scanId='fixture', alerts=[])
 
     def publish(self, health=None):
         def connect():
@@ -85,13 +97,88 @@ class PublishSoftwareTests(fixtures.VelopackReleaseTests):
             return self.remote
         return publisher.publish(self.source, self.legacy, self.public.read_bytes(),
                                  self.remote.current, self.evidence,
-                                 remote_factory=connect,
+                                 remote_factory=connect, verified_artifacts=self.verified,
                                  health_check=health or (lambda *_: None))
+
+    def test_defender_blocks_before_ssh_even_after_successful_remediation(self):
+        cases = [
+            dict(output='Scan finished.\nScanning {stage} found 1 threats.\nCleaning finished.'),
+            dict(alerts=[dict(event=1116, record=15492)]),
+            dict(alerts=[dict(event=1117, record=15495)]),
+            dict(exitCode=2), dict(active=False), dict(completed=False), dict(scanId=None),
+            dict(output='Scan finished.'), dict(output='Scanning another-folder found no threats.'),
+            dict(output='Scanning {stage} found no threats.\nCleaning finished.'),
+        ]
+        for i, changes in enumerate(cases):
+            with self.subTest(changes=changes):
+                self.evidence = self.root / f'blocked-{i}.json'
+                def scan(stage, source):
+                    result = self.clean_scan(stage, source)
+                    result.update(changes)
+                    result['output'] = result['output'].replace('{stage}', str(stage))
+                    return result
+                self.scanner.side_effect = scan
+                with self.assertRaisesRegex(RuntimeError, 'Defender'):
+                    self.publish()
+                self.assertEqual(self.connections, 0)
+                self.assertEqual(self.remote.writes, [])
+                receipt = json.loads(self.evidence.with_suffix('.defender.json').read_bytes())
+                self.assertEqual(receipt['status'], 'blocked')
+
+    def test_unavailable_defender_does_not_open_ssh(self):
+        self.scanner.side_effect = OSError('scan could not start')
+        with self.assertRaisesRegex(OSError, 'could not start'):
+            self.publish()
+        self.assertEqual(self.connections, 0)
+        self.assertEqual(json.loads(self.evidence.with_suffix('.defender.json').read_bytes())['status'], 'blocked')
+
+    def test_drift_after_clean_scan_of_either_copy_blocks_ssh(self):
+        for target in ('stage', 'source'):
+            with self.subTest(target=target):
+                self.evidence = self.root / f'drift-{target}.json'
+                def scan(stage, source):
+                    result = self.clean_scan(stage, source)
+                    changed = stage if target == 'stage' else source
+                    (changed / 'unexpected.txt').write_bytes(b'unverified')
+                    return result
+                self.scanner.side_effect = scan
+                with self.assertRaisesRegex(ValueError, 'inventory'):
+                    self.publish()
+                self.assertEqual(self.connections, 0)
+
+    def test_missing_verification_does_not_allow_an_unchecked_publication(self):
+        self.verified = None
+        with self.assertRaisesRegex(ValueError, 'Windows-verified'):
+            self.publish()
+        self.assertEqual(self.connections, 0)
+        self.scanner.assert_not_called()
+
+    def test_late_real_time_alert_prevents_promotion_of_staged_release(self):
+        def late_alert(stage, source, *, review_since=None):
+            result = self.clean_scan(stage, source)
+            if review_since is not None:
+                self.assertEqual(review_since, 123)
+                result['alerts'] = [dict(event=1116, record=15494)]
+            return result
+        self.scanner.side_effect = late_alert
+        before = dict(self.remote.files)
+        with self.assertRaisesRegex(RuntimeError, 'Defender'):
+            self.publish()
+        self.assertEqual(self.connections, 1)
+        self.assertEqual(before, {p:self.remote.files[p] for p in before})
+        self.assertFalse(self.remote.exists('/var/www/ozl/releases/v1.2.15'))
+        self.assertEqual(json.loads(self.evidence.read_bytes())['status'], 'failed')
 
     def test_only_approved_mutable_paths_and_immutable_assets_are_published(self):
         before = dict(self.remote.files)
         result = self.publish()
         self.assertEqual(result['status'], 'published')
+        self.assertEqual(self.scanner.call_count, 2)
+        self.assertEqual(self.scanner.call_args_list[0].kwargs, {})
+        self.assertEqual(self.scanner.call_args_list[1].kwargs, {'review_since':123})
+        receipt = json.loads(self.evidence.with_suffix('.defender.json').read_bytes())
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertEqual(receipt['sha256'], self.verified)
         self.assertTrue(self.evidence.exists())
         site = self.remote.current
         self.assertEqual(json.loads(self.remote.read(site + '/release.json'))['custom'], 'preserve')
@@ -144,6 +231,8 @@ class PublishSoftwareTests(fixtures.VelopackReleaseTests):
     def test_unsigned_extra_or_mismatched_candidate_never_connects(self):
         for mode in ['unsigned', 'extra', 'mismatch']:
             with self.subTest(mode=mode):
+                self.source = self.root / mode
+                self.source.mkdir()
                 self.write_inventory()
                 if mode == 'unsigned': (self.source/'velopack-artifacts.sig').write_bytes(b'bad')
                 elif mode == 'extra': (self.source/'private.xml').write_bytes(b'private')
@@ -151,7 +240,7 @@ class PublishSoftwareTests(fixtures.VelopackReleaseTests):
                 with self.assertRaises(ValueError): self.publish()
                 self.assertEqual(self.connections, 0)
                 self.assertEqual(self.remote.writes, [])
-                (self.source/'private.xml').unlink(missing_ok=True)
+                self.scanner.assert_not_called()
 
     def test_existing_immutable_collision_never_changes_mutable_files(self):
         path='/var/www/ozl/releases/v1.2.15'
