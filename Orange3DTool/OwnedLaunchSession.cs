@@ -5,7 +5,7 @@ using FileInfo=PZ3D.SnapshotFileSystem.Info;
 namespace PZ3D {
  static partial class LaunchProfiles {
   static void StageOwned(Engine e,ProfileLaunchRequest request){
-   request.Cancellation.ThrowIfCancellationRequested();e.GuardLaunch();if(Pending(e))throw new IOException("上一次启动会话尚未恢复。");string payload=Payload(request),nonce=payload.Split('\n')[1];var context=e.OwnedConfiguration;context.Initialize();
+   request.Cancellation.ThrowIfCancellationRequested();e.GuardLaunch();if(Pending(e))throw new IOException("上一次启动会话尚未恢复。");string payload=Payload(request,request.Kind=="server"),nonce=payload.Split('\n')[1];var context=e.OwnedConfiguration;context.Initialize();
    string bridge=Path.Combine(context.RuntimeDirectory,"bridge-"+nonce.Substring(0,12));CheckRequestSlot(e);if(Directory.Exists(bridge))throw new IOException("启动桥接目录已存在。");
    byte[] original=File.ReadAllBytes(context.DefaultModsPath);var files=BridgeFiles(bridge,LegacyBuild(e));LiveModDiscovery.Session session=null;bool journaled=false;
    try{

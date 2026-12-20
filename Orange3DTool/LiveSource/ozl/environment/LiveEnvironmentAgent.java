@@ -3,11 +3,16 @@ import java.lang.instrument.*;import java.nio.file.*;import java.security.Protec
 import net.bytebuddy.agent.builder.AgentBuilder;import net.bytebuddy.asm.*;import static net.bytebuddy.matcher.ElementMatchers.*;
 /** Mandatory live isolation; install before optional Buddy/presentation agents. */
 public final class LiveEnvironmentAgent {
+ private static volatile ServerLogin pendingLogin;
  private static volatile LiveEnvironmentManifest environment;private static final ThreadLocal<DiscoveryScope> discoveryScope=new ThreadLocal<DiscoveryScope>();private static final ThreadLocal<LoadScope> clientLoad=new ThreadLocal<LoadScope>();private static final String LOADER="me.zed_0xff.zombie_buddy.Loader";
  public static void premain(String arguments,Instrumentation instrumentation){try{
   LiveEnvironmentManifest accepted=LiveEnvironmentManifest.read(Paths.get(System.getProperty("ozl.live.manifest")),System.getProperty("ozl.live.sha256"),Paths.get(System.getProperty("user.dir")));LiveTargetContract.verifyJar(accepted.game);
   for(Class<?> loaded:instrumentation.getAllLoadedClasses())if(LiveTargetContract.target(loaded.getName().replace('.','/'))||loaded.getName().equals(LOADER))throw new IllegalStateException("required live agent must run first");environment=accepted;ActiveSelectionHooks.configure(accepted.game,accepted.user,accepted.choices,accepted.override,(ids,ordinary)->accepted.normalize(ids,ordinary),ids->accepted.mergeClient(ids));
   instrumentation.addTransformer(new ClassFileTransformer(){@Override public byte[] transform(ClassLoader loader,String name,Class<?> previous,ProtectionDomain domain,byte[] bytes){if(LiveTargetContract.target(name)||LOADER.replace('.','/').equals(name))try{guard(loader,domain,LOADER.replace('.','/').equals(name));if(LiveTargetContract.target(name))LiveTargetContract.verify(name,bytes);else BuddyContract.verify(bytes);}catch(Throwable failure){stop("unsupported runtime contract",failure);}return null;}});
+  if(accepted.serverInput!=null){
+   try{pendingLogin=ServerLogin.read(System.in,accepted.serverInput);}
+   catch(java.io.IOException invalid){System.err.println("[OZL-LIVE] login input unavailable; use the game menu");}
+  }
   final java.lang.reflect.Method choices=LiveEnvironmentAgent.class.getMethod("choices");
   final java.lang.reflect.Method sameCallbackKey=LiveEnvironmentAgent.class.getMethod("sameCallbackKey",String.class,Object.class);
   new AgentBuilder.Default().disableClassFormatChanges().with(AgentBuilder.InjectionStrategy.Disabled.INSTANCE).with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
@@ -69,9 +74,23 @@ public final class LiveEnvironmentAgent {
   @Advice.OnMethodEnter public static Object enter(@Advice.This Object filesystem){return LiveEnvironmentAgent.beginClientLoad(filesystem.getClass().getClassLoader());}
   @Advice.OnMethodExit(onThrowable=Throwable.class) public static void exit(@Advice.Enter Object previous){LiveEnvironmentAgent.endClientLoad(previous);}
  }
+ public static void finishLauncherInput(Class<?> owner){
+  ServerLogin login=pendingLogin;
+  if(login==null||!"zombie.Lua.LuaManager".equals(owner.getName()))return;
+  try{
+   Class<?> table=Class.forName("se.krka.kahlua.vm.KahluaTable",false,owner.getClassLoader());
+   if(login.deliver(owner.getField("env").get(null),table))pendingLogin=null;
+  }catch(ReflectiveOperationException|RuntimeException unavailable){
+   pendingLogin=null;
+   System.err.println("[OZL-LIVE] login channel unavailable; use the game menu");
+  }
+ }
  public static final class WorldDiscovery {
   @Advice.OnMethodEnter public static Object enter(){return LiveEnvironmentAgent.beginDiscovery();}
-  @Advice.OnMethodExit(onThrowable=Throwable.class) public static void exit(@Advice.Enter Object previous){LiveEnvironmentAgent.endDiscovery(previous);}
+  @Advice.OnMethodExit(onThrowable=Throwable.class) public static void exit(@Advice.Enter Object previous,@Advice.Origin Class<?> owner,@Advice.Thrown Throwable error){
+   LiveEnvironmentAgent.endDiscovery(previous);
+   if(error==null)LiveEnvironmentAgent.finishLauncherInput(owner);
+  }
  }
  public static final class DependencyDiscovery {
   @Advice.OnMethodEnter public static Object enter(@Advice.This Object filesystem){LiveEnvironmentAgent.prepareChineseServer(filesystem);return LiveEnvironmentAgent.beginDiscovery();}

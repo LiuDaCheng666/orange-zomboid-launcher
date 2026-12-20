@@ -17,6 +17,8 @@ ConnectToServer={instance={connect=function(self,...) if fail then error('secret
     lua.globals().lines=lua.table_from(lines)
     lua.globals().visible=ready;lua.globals().fail=throw
     lua.execute(script.read_text(encoding='utf-8'))
+    if lines[3]=='server' and lua.globals().OZLSessionLogin:
+        lua.execute("local t=OZLSessionLogin;OZLSessionLogin=nil;t.user='player';t.userPassword='character-secret';t.serverPassword='server-secret';t.ready=true")
     for _ in range(2):lua.execute('for _,f in ipairs(ticks) do f() end')
     return lua
 base=['ORANGE1','a'*32,'990','save','Sandbox','Save One','','0','','','','0']
@@ -24,7 +26,7 @@ lua=run(base)
 assert list(lua.globals().calls.save.values())==['Sandbox','Save One']
 assert lua.globals().writes['OrangeLauncherSession.request.txt']==''
 assert lua.globals().writes['OrangeLauncherSession.status.txt']=='submitted-save\n'
-server=['ORANGE1','a'*32,'990','server','','','127.0.0.1','16261','player','character-secret','server-secret','0']
+server=['ORANGE1','a'*32,'990','server','','','127.0.0.1','16261','','','','0']
 lua=run(server)
 args=list(lua.globals().calls.server.values())
 assert args[2:9]==['player','character-secret','127.0.0.1','','16261','server-secret',False],args

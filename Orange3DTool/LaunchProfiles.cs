@@ -76,8 +76,12 @@ namespace PZ3D {
    }
   }
   static void PublishRequest(Engine e,string payload,bool scoped,bool server){
-   // The game reads ModStorage first. Publish credentials once at the path its
-   // writer will scrub. Remove older tombstones only after journaling the launch.
+   // Only publish the intent at the path the bridge will consume. B42 login
+   // fields go to the new game process and never enter the request or journal.
+   string[] fields=payload.Split('\n');
+   if(fields.Length!=13||server!=(fields[3]=="server"))throw new InvalidDataException("启动请求格式无效。");
+   bool legacyLogin=fields[8]!=""||fields[9]!=""||fields[10]!="";
+   if(legacyLogin&&(!server||scoped||!LegacyBuild(e)))throw new InvalidDataException("启动请求不允许写入账号信息。");
    CheckRequestSlot(e,true);
    string path=scoped?ScopedFile(e,RequestName):LuaFile(e,RequestName);
    string status=scoped?ScopedFile(e,StatusName):LuaFile(e,StatusName);
@@ -88,7 +92,7 @@ namespace PZ3D {
    }
    LauncherMaintenance.NoReparse(path);
    Directory.CreateDirectory(Path.GetDirectoryName(path));
-   PrivateRequest(path,payload);
+   PrivateRequest(path,payload,legacyLogin);
    Atomic(status,Encoding.UTF8.GetBytes("prepared\n"));
   }
   const int MaxJournalBytes=8388608;
@@ -152,7 +156,12 @@ namespace PZ3D {
   internal static bool LegacyBuild(Engine e){var version=GameVersionProbe.Read(e.Game);return version!=null&&version.Major==41;}
   static Dictionary<string,byte[]> BridgeFiles(string folder,bool legacy){
    var info=Encoding.UTF8.GetBytes("name=Orange Launcher Session\nid="+ModId+"\ndescription=一次性客户端启动桥接，不修改服务器。\n");
-   if(legacy)return new Dictionary<string,byte[]>{{Path.Combine(folder,"mod.info"),info},{Path.Combine(folder,"media","lua","client","OrangeLaunchBridge.lua"),Script()}};
+   if(legacy){
+    string text=new UTF8Encoding(false,true).GetString(Script());
+    if(!text.Contains("local legacyLogin=false"))throw new InvalidDataException("启动器缺少 41 版连接支持。");
+    byte[] script=Encoding.UTF8.GetBytes(text.Replace("local legacyLogin=false","local legacyLogin=true"));
+    return new Dictionary<string,byte[]>{{Path.Combine(folder,"mod.info"),info},{Path.Combine(folder,"media","lua","client","OrangeLaunchBridge.lua"),script}};
+   }
    return new Dictionary<string,byte[]>{{Path.Combine(folder,"common","mod.info"),info},{Path.Combine(folder,"42","mod.info"),Encoding.UTF8.GetBytes("name=Orange Launcher Session\nid="+ModId+"\n")},{Path.Combine(folder,"42","media","lua","client","OrangeLaunchBridge.lua"),Script()}};
   }
   static string QuoteArgument(string value){var result=new StringBuilder("\"");int slashes=0;foreach(char c in value){if(c=='\\'){slashes++;continue;}if(c=='"'){result.Append('\\',slashes*2+1);result.Append(c);}else{result.Append('\\',slashes);result.Append(c);}slashes=0;}return result.Append('\\',slashes*2).Append('"').ToString();}
@@ -182,17 +191,38 @@ namespace PZ3D {
    }
    if(e.ManagedVersion||e.FrozenEnvironment!=null){string cache=Path.GetFullPath(e.User);if(cache.Any(char.IsControl))throw new IOException("独立存档目录包含无效字符。");start.Arguments=(string.IsNullOrEmpty(start.Arguments)?"":start.Arguments+" ")+QuoteArgument("-cachedir="+cache);start.EnvironmentVariables["SteamAppId"]="108600";start.EnvironmentVariables["SteamGameId"]="108600";}return start;
   }
-  static void PrivateRequest(string path,string text){LauncherMaintenance.NoReparse(path);if(File.Exists(path))throw new Exception("存在尚未清理的启动请求，拒绝覆盖。");var security=new FileSecurity();security.SetAccessRuleProtection(true,false);security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));using(var file=new FileStream(path,FileMode.CreateNew,FileSystemRights.Write,FileShare.None,4096,FileOptions.None,security)){byte[] bytes=new UTF8Encoding(false).GetBytes(text);file.Write(bytes,0,bytes.Length);}}
-  static string Payload(ProfileLaunchRequest r){Clean(r.Kind);Clean(r.Id);if(r.Kind=="save"){if(string.IsNullOrWhiteSpace(r.Mode)||string.IsNullOrWhiteSpace(r.Save)||new[]{r.Mode,r.Save}.Any(s=>s=="."||s==".."||s.IndexOfAny(new[]{'\\','/',':'})>=0)||r.Mode=="Multiplayer")throw new Exception("存档标识无效。");}else if(r.Kind=="server"){if(string.IsNullOrWhiteSpace(r.Host)||r.Port<1||r.Port>65535||string.IsNullOrWhiteSpace(r.Username))throw new Exception("服务器连接配置不完整。");}else if(r.Kind!="normal")throw new Exception("未知启动目标。");
+  static void PrivateRequest(string path,string text,bool protectLegacyLogin){
+   LauncherMaintenance.NoReparse(path);if(File.Exists(path))throw new Exception("存在尚未清理的启动请求，拒绝覆盖。");
+   var security=new FileSecurity();security.SetAccessRuleProtection(true,false);
+   security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.FullControl,AccessControlType.Allow));
+   // The legacy B41 native client has no launcher input channel. Verify encryption
+   // before writing a single byte, including on volumes that ignore the option.
+   try{
+    using(var file=new FileStream(path,FileMode.CreateNew,FileSystemRights.Write,FileShare.None,4096,protectLegacyLogin?FileOptions.Encrypted:FileOptions.None,security)){
+     if(protectLegacyLogin&&(File.GetAttributes(path)&FileAttributes.Encrypted)==0)throw new IOException();
+     byte[] bytes=new UTF8Encoding(false,true).GetBytes(text);
+     try{file.Write(bytes,0,bytes.Length);}finally{Array.Clear(bytes,0,bytes.Length);}
+    }
+   }catch(Exception error){
+    if(!protectLegacyLogin)throw;
+    throw new IOException("无法加密 41 版的临时登录文件，请从游戏主菜单手动连接。",error);
+   }
+  }
+  static string Payload(ProfileLaunchRequest r,bool legacyLogin=false){Clean(r.Kind);Clean(r.Id);if(r.Kind=="save"){if(string.IsNullOrWhiteSpace(r.Mode)||string.IsNullOrWhiteSpace(r.Save)||new[]{r.Mode,r.Save}.Any(s=>s=="."||s==".."||s.IndexOfAny(new[]{'\\','/',':'})>=0)||r.Mode=="Multiplayer")throw new Exception("存档标识无效。");}else if(r.Kind=="server"){if(string.IsNullOrWhiteSpace(r.Host)||r.Port<1||r.Port>65535||string.IsNullOrWhiteSpace(r.Username))throw new Exception("服务器连接配置不完整。");}else if(r.Kind!="normal")throw new Exception("未知启动目标。");
    string nonce=r.StartupSessionId;if(string.IsNullOrEmpty(nonce))nonce=Guid.NewGuid().ToString("N");else if(!Regex.IsMatch(nonce,@"^[a-f0-9]{32}$"))throw new Exception("启动会话标识无效。");
-   return string.Join("\n",new[]{"ORANGE1",nonce,DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),r.Kind,Clean(r.Mode),Clean(r.Save),Clean(r.Host),r.Port.ToString(),Clean(r.Username),Clean(r.UserPassword,1024),Clean(r.ServerPassword,1024),r.UseSteamRelay?"1":"0"})+"\n";
+   bool server=r.Kind=="server";
+   if(server){Clean(r.Username);Clean(r.UserPassword,1024);Clean(r.ServerPassword,1024);}
+   if(legacyLogin&&!server)throw new InvalidOperationException();
+   return string.Join("\n",new[]{"ORANGE1",nonce,DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),r.Kind,
+    server?"":Clean(r.Mode),server?"":Clean(r.Save),server?Clean(r.Host):"",server?r.Port.ToString():"0",
+    legacyLogin?r.Username:"",legacyLogin?r.UserPassword:"",legacyLogin?r.ServerPassword:"",server&&r.UseSteamRelay?"1":"0"})+"\n";
   }
   public static void Stage(Engine e,ProfileLaunchRequest r){using(SaveEnvironmentRuntime.AcquireRevision(e))StageCore(e,r);}
   static void StageCore(Engine e,ProfileLaunchRequest r){
    if(r.Kind=="server"&&!LegacyBuild(e)){StageServer(e,r);return;}if(r.Kind!="server"&&r.ServerComponents!=null)throw new IOException("服务器组件模式仅用于服务器连接。");
    if(e.OwnedLaunch){StageOwned(e,r);return;}
    var watch=Stopwatch.StartNew();
-   e.GuardLaunch();foreach(string path in new[]{e.User,e.Mods,e.Data,Journal(e)})LauncherMaintenance.NoReparse(path);if(Pending(e))throw new Exception("上一次启动配置尚未恢复，请查看启动状态。");string payload=Payload(r);
+   e.GuardLaunch();foreach(string path in new[]{e.User,e.Mods,e.Data,Journal(e)})LauncherMaintenance.NoReparse(path);if(Pending(e))throw new Exception("上一次启动配置尚未恢复，请查看启动状态。");string payload=Payload(r,r.Kind=="server");
    byte[] original=File.Exists(e.Mods)?File.ReadAllBytes(e.Mods):null;if(original!=null&&original.Length>1048576)throw new Exception("模组清单异常过大。");string text=original==null?"VERSION = 1,\r\nmods\r\n{\r\n}\r\nmaps\r\n{\r\n}\r\n":new UTF8Encoding(false,true).GetString(original).TrimStart('\uFEFF');string next=BuildDefault(text,r.Kind,Retained(e));var translations=r.Kind=="server"&&!LegacyBuild(e)?ServerLaunchTranslations.Build(e,SaveProfiles.DefaultMods(original)):new Dictionary<string,byte[]>();if(translations.Count>0){foreach(string id in ServerLaunchTranslations.Ids.Where(id=>translations.ContainsKey(Path.Combine(ServerLaunchTranslations.Root(e,id),"42","mod.info")))){string root=ServerLaunchTranslations.Root(e,id);LauncherMaintenance.NoReparse(root);if(Directory.Exists(root))throw new Exception("发现已有同名联机汉化目录，未覆盖。");}byte[] nextBytes=Encoding.UTF8.GetBytes(next);next=Encoding.UTF8.GetString(SaveProfiles.ReplaceDefaultMods(nextBytes,SaveProfiles.DefaultMods(nextBytes).Concat(ServerLaunchTranslations.GeneratedIds(e,SaveProfiles.DefaultMods(original),translations)).Distinct().ToArray()));}byte[] applied=new UTF8Encoding(original!=null&&original.Length>=3&&original[0]==239&&original[1]==187&&original[2]==191).GetPreamble().Concat(new UTF8Encoding(false).GetBytes(next)).ToArray();
    string folder=Path.Combine(e.User,"mods",ModId);LauncherMaintenance.NoReparse(folder);if(Directory.Exists(folder))throw new Exception("发现已有同名启动桥接目录，未覆盖。");CheckRequestSlot(e);bool scoped=UsesModStorage(GameVersionProbe.Read(e.Game));
    var record=new ProfileSessionRecord{ConfigurationId=e.LaunchConfiguration==null?null:e.LaunchConfiguration.Id,SnapshotId=e.FrozenEnvironment==null?null:e.FrozenEnvironment.Id,SnapshotManifestHash=e.FrozenEnvironment==null?null:e.FrozenEnvironment.ManifestHash,Game=e.Game,User=e.User,Original=original==null?null:Convert.ToBase64String(original),AppliedHash=DlssInstaller.Hash(applied),CreatedUtc=DateTime.UtcNow.ToString("o"),State="prepared",Kind=r.Kind,Token=Key(e),Nonce=payload.Split('\n')[1],CaptureEndpoint=r.Kind=="server"?r.Host+":"+r.Port:null};
@@ -310,15 +340,46 @@ namespace PZ3D {
    GameGraphicsPreference.PreferHighPerformance(start.FileName);
    return Process.Start(start);
   }
+  internal static byte[] LoginInput(ProfileLaunchRequest request,string nonce){
+   if(request.Kind!="server"||!Regex.IsMatch(nonce??"",@"\A[a-f0-9]{32}\z"))throw new InvalidDataException();
+   string[] fields={"OZL-LOGIN-1",nonce,Clean(request.Host),request.Port.ToString(),request.UseSteamRelay?"1":"0",
+    Clean(request.Username),Clean(request.UserPassword,1024),Clean(request.ServerPassword,1024)};
+   return new UTF8Encoding(false,true).GetBytes(string.Join("\n",fields)+"\n");
+  }
+  internal static void SendLogin(Stream input,byte[] frame){
+   try{using(input){input.Write(frame,0,frame.Length);input.Flush();}}
+   finally{Array.Clear(frame,0,frame.Length);}
+  }
+  static void FinishSubmission(Process game,byte[] frame){
+   if(frame==null){game.Dispose();return;}
+   // A Unicode login may exceed the Windows pipe buffer. Only the reader in
+   // the new game process consumes this one frame. Never wait for Java on the UI.
+   System.Threading.Tasks.Task.Run(()=>{
+    try{SendLogin(game.StandardInput.BaseStream,frame);}
+    catch(IOException){} // Early child exit or a closed pipe. No file fallback.
+    catch(InvalidOperationException){}
+    finally{Array.Clear(frame,0,frame.Length);game.Dispose();}
+   });
+  }
   public static GameLaunchOutcome Launch(Engine e,ProfileLaunchRequest r){
    if(e.TestMode)throw new Exception("测试模式禁止真实游戏启动。");
    var watch=Stopwatch.StartNew();string reason=r.Kind=="server"?ServerReason(e,false,e.RuntimeRunning(true)):LauncherLaunch.Reason(e,false,e.RuntimeRunning(true));Timed(r.Timing,"launch-check",watch);if(reason!="")throw new Exception(reason);
    using(var mutex=new Mutex(false,MutexName(e))){bool acquired=false;try{
     try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}if(!acquired)throw new Exception("另一个启动器正在准备游戏。");
     watch.Restart();Recover(e);Timed(r.Timing,"session-recover",watch);Stage(e,r);
-    Process game;
-    watch.Restart();try{r.Cancellation.ThrowIfCancellationRequested();var start=BuildStartInfo(e);game=StartGameProcess(start);}catch{Recover(e,true);throw;}finally{Timed(r.Timing,"process-submit",watch);}
-    watch.Restart();var record=RecordStartedProcess(e,game);game.Dispose();Timed(r.Timing,"session-record",watch);
+    Process game;byte[] frame=null;
+    watch.Restart();try{
+     r.Cancellation.ThrowIfCancellationRequested();var start=BuildStartInfo(e);
+     if(e.LiveSession!=null&&e.LiveSession.ServerComponents!=null){
+      if(!start.RedirectStandardInput||start.UseShellExecute)throw new IOException("无法建立本次连接的登录通道。");
+      frame=LoginInput(r,Load(e).Nonce);
+     }
+     game=StartGameProcess(start);
+    }catch{if(frame!=null)Array.Clear(frame,0,frame.Length);Recover(e,true);throw;}finally{Timed(r.Timing,"process-submit",watch);}
+    watch.Restart();ProfileSessionRecord record;
+    try{record=RecordStartedProcess(e,game);}
+    catch{if(frame!=null){Array.Clear(frame,0,frame.Length);game.StandardInput.Close();}game.Dispose();throw;}
+    FinishSubmission(game,frame);Timed(r.Timing,"session-record",watch);
     watch.Restart();try{using(var worker=ManagedBackgroundWorker.Start("--session-watch",Key(e),record.Nonce)){} }
     catch{return new GameLaunchOutcome{message="游戏已启动，但退出监控未启动；请保留启动器，退出后刷新状态恢复配置。",stage="游戏启动请求已发送",warning="启动监控未能启动，请在退出游戏后打开“修复”处理启动状态。"};}
     finally{Timed(r.Timing,"session-worker",watch);}

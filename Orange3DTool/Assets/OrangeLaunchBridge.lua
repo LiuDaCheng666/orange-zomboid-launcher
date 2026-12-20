@@ -29,6 +29,25 @@ end
 local function segment(value)
     return safe(value,256) and value~='' and value~='.' and value~='..' and not value:find('[\\/:]')
 end
+-- Modern server requests have three empty account fields. The launcher's Java
+-- component detaches this empty table before filling it from the child input.
+local legacyLogin=false
+local login=nil
+local function prepareLogin()
+    if legacyLogin then return end
+    local reader=requestReader()
+    if not reader then return end
+    local fields={}
+    for i=1,12 do fields[i]=reader:readLine() end
+    local extra=reader:readLine();reader:close()
+    local stamp=tonumber(fields[3]);local now=getTimestamp()
+    if fields[1]~='ORANGE1' or fields[4]~='server' or extra or not stamp or stamp>now or now-stamp>600 or
+       not safe(fields[2],32) or #fields[2]~=32 or not fields[2]:match('^[a-f0-9]+$') or
+       fields[9]~='' or fields[10]~='' or fields[11]~='' then return end
+    login={nonce=fields[2],host=fields[7],port=fields[8],relay=fields[12]}
+    OZLSessionLogin=login
+end
+pcall(prepareLogin)
 -- Vanilla applies the last recognized option row. Read the effective value and
 -- append an override, never truncate the player's unrelated mod settings.
 local function savedBuddyOrder()
@@ -91,6 +110,9 @@ local function tick()
     local menu=MainScreen and MainScreen.instance
     if not menu or not menu.isVisible or not menu:isVisible() or (menu.delay and menu.delay>0) then return end
     if menu.termsOfServiceDialog and menu.termsOfServiceDialog:isVisible() then inputRequired();return end
+    local credentials=login
+    if OZLSessionLogin==login then OZLSessionLogin=nil end
+    login=nil
     local reader=requestReader()
     if not reader then finished=true;return end
     local lines={}
@@ -121,7 +143,18 @@ local function tick()
         ok=pcall(MainScreen.continueLatestSave,lines[5],lines[6])
         if not ok then sessionKind=nil;status('failed-save-manual-entry-required') end
         print('[OZL-STARTUP] '..(ok and 'target-submitted ' or 'target-failed ')..lines[2])
-    elseif lines[4]=='server' and safe(lines[7],256) and lines[7]~='' and tonumber(lines[8]) and tonumber(lines[8])>=1 and tonumber(lines[8])<=65535 and lines[9]~='' and (lines[12]=='0' or lines[12]=='1') then
+    elseif lines[4]=='server' and safe(lines[7],256) and lines[7]~='' and tonumber(lines[8]) and tonumber(lines[8])>=1 and tonumber(lines[8])<=65535 and (lines[12]=='0' or lines[12]=='1') then
+        if not legacyLogin then
+            if not credentials or credentials.ready~=true or credentials.nonce~=lines[2] or
+               credentials.host~=lines[7] or credentials.port~=lines[8] or credentials.relay~=lines[12] or
+               lines[9]~='' or lines[10]~='' or lines[11]~='' or not safe(credentials.user,1024) or
+               not safe(credentials.userPassword,4096) or not safe(credentials.serverPassword,4096) then
+                status('failed-server-manual-entry-required');return
+            end
+            lines[9],lines[10],lines[11]=credentials.user,credentials.userPassword,credentials.serverPassword
+            credentials.user,credentials.userPassword,credentials.serverPassword=nil,nil,nil
+        end
+        if lines[9]=='' then status('failed-server-manual-entry-required');return end
         -- Original Buddy preference: do not pin local core IDs ahead of the server list.
         -- This API persists that order preference, but does not approve JARs or disable checksums.
         serverOrder()

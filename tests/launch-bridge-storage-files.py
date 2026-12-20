@@ -65,6 +65,18 @@ def new_vm(root, now):
     return lua
 
 
+def submit_login(lua):
+    env = lua.globals()
+    slot = env.OZLSessionLogin
+    assert slot and slot.user is None and slot.userPassword is None and slot.serverPassword is None
+    env.OZLSessionLogin = None
+    slot.user = env.expectedUser
+    slot.userPassword = env.expectedPassword
+    slot.serverPassword = env.expectedServerPassword
+    slot.ready = True
+    return slot
+
+
 def check_files(root):
     legacy, scoped = root / "Lua", root / "mod_storage/orangelaunchersession"
     for directory in (legacy, scoped):
@@ -78,7 +90,7 @@ def check_files(root):
 
     def payload(kind, nonce, age=0):
         return "\n".join(["ORANGE1", nonce, str(now-age), kind, "Sandbox", "中文存档", "127.0.0.1",
-                          "16261", "测试人", "角色示例", "服务器示例", "0"]) + "\n"
+                          "16261", "", "", "", "0"]) + "\n"
 
     # A leftover in the legacy directory must never execute in place of the
     # launcher's current scoped request, including across two VM registrations.
@@ -87,12 +99,15 @@ def check_files(root):
         count = env.calls
         (scoped / REQUEST).write_text(payload(kind, nonce), encoding="utf-8")
         lua.execute(SCRIPT)
+        if kind == "server":
+            slot = submit_login(lua)
         env.emit("OnRenderTick")
         expected = "menu-ready" if kind == "normal" else "submitted-" + kind
         assert (scoped / STATUS).read_text(encoding="utf-8").strip() == expected
         assert (scoped / REQUEST).read_bytes() == b""
         assert env.calls == count + (kind != "normal")
         if kind == "server":
+            assert slot.user is None and slot.userPassword is None and slot.serverPassword is None
             lua.execute("emit('OnServerWorkshopItems','Required',{size=function() return 2 end,get=function(_,i) return ({'111','222'})[i+1] end})")
             assert (scoped / RECEIPT).read_text(encoding="utf-8").splitlines() == ["ORANGE_WORKSHOP_1", nonce, "127.0.0.1:16261", "2", "111", "222", "END"]
             assert not (scoped / "ModOptions.ini").exists(), "scoped copy would impersonate a persisted global Buddy setting"
@@ -132,10 +147,24 @@ def consume_staged(root, kind, vanilla, buddy):
                 end
             end}
         """)
+        lua.execute("""
+            function iter(values) return ipairs(values) end
+            GameFile={MOD_OPTIONS={lines=function()
+                local reader=vanilla_reader('ModOptions.ini',false);local rows={}
+                if reader then
+                    while true do local line=reader:readLine();if not line then break end;rows[#rows+1]=line end
+                    reader:close()
+                end
+                return rows
+            end}}
+        """)
         lua.execute("local getFileReader=vanilla_reader\n" + vanilla.read_text(encoding="utf-8-sig"))
         lua.execute(buddy.read_text(encoding="utf-8-sig"))
         lua.execute("PZAPI.ModOptions:load()")
         lua.execute(SCRIPT)
+        if kind == "server" and not reset:
+            assert fields[8:11] == ["", "", ""]
+            submit_login(lua)
         env.emit("OnMainMenuEnter")
         env.emit("OnRenderTick")
         assert env.calls == (0 if reset or kind == "normal" else 1)

@@ -40,13 +40,80 @@ namespace PZ3D {
   }
   internal static string PrepareDistribution(string source,string key,string runtimeRoot){
    if(Path.GetFileName(source)!=Launcher)throw new IOException("后台监控源不是自有启动器程序。");
-   string root=Path.GetDirectoryName(source);var file=DistributionBootstrap.Read(root,key).Single(f=>f.path==Launcher);
-   string target=Path.Combine(runtimeRoot,"BackgroundWorkers",file.sha256.ToLowerInvariant(),Launcher);LauncherMaintenance.NoReparse(target);
+   string root=Path.GetDirectoryName(source),cache=Path.GetFullPath(Path.Combine(runtimeRoot,"BackgroundWorkers"));
+   LauncherMaintenance.NoReparse(cache);
    using(var original=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read)){
-    DistributionBootstrap.Require(root,file);Directory.CreateDirectory(Path.GetDirectoryName(target));
-    if(!File.Exists(target)){string temp=target+"."+Guid.NewGuid().ToString("N");try{using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){original.CopyTo(output);output.Flush(true);}if(!CoreDeployment.Matches(temp,file))throw new IOException("后台监控副本校验失败。");File.Move(temp,target);}finally{if(File.Exists(temp))File.Delete(temp);}}
-    if(!CoreDeployment.Matches(target,file))throw new IOException("后台监控缓存校验失败。");return target;
+    byte[] inventory,signature;
+    var file=DistributionBootstrap.Read(root,key,out inventory,out signature).Single(f=>f.path==Launcher);
+    string folder=Path.Combine(cache,file.sha256.ToLowerInvariant()),target=Path.Combine(folder,Launcher);
+    // The session monitor, playtime monitor and update lease share one entry.
+    // Serialize initial creation across windows and simultaneous launch roles.
+    using(var gate=new System.Threading.Mutex(false,@"Local\OZL-WorkerCache-"+CoreReleaseProtocol.Hash(System.Text.Encoding.UTF8.GetBytes(cache.ToUpperInvariant())))){
+     bool held=false;
+     try{
+      try{held=gate.WaitOne(15000);}catch(System.Threading.AbandonedMutexException){held=true;}
+      if(!held)throw new IOException("后台监控缓存正由其他窗口准备，请稍后重试。");
+      LauncherMaintenance.NoReparse(target);
+      if(!File.Exists(target)){
+       if(Directory.Exists(folder))throw new IOException("后台监控缓存不完整，未重新创建程序。请检查安装状态。");
+       Directory.CreateDirectory(folder);
+       using(var receipt=new BinaryWriter(new FileStream(Path.Combine(folder,Receipt),FileMode.CreateNew,FileAccess.Write,FileShare.None))){
+        receipt.Write(inventory.Length);receipt.Write(inventory);receipt.Write(signature);
+       }
+       string temp=target+"."+Guid.NewGuid().ToString("N");
+       try{
+        using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){original.CopyTo(output);output.Flush(true);}
+        if(!CoreDeployment.Matches(temp,file))throw new IOException("后台监控副本校验失败。");
+        File.Move(temp,target);
+       }finally{if(File.Exists(temp))File.Delete(temp);}
+      }
+      if(!CoreDeployment.Matches(target,file))throw new IOException("后台监控缓存校验失败。");
+      RetirePrevious(cache,folder,key);
+      return target;
+     }finally{if(held)gate.ReleaseMutex();}
+    }
    }
+  }
+  const string Receipt="worker-inventory.v1";
+  // Only a version created with a signed receipt belongs to this cache policy.
+  // Older installations had no receipt. Do not infer ownership from a name.
+  internal static bool Retirable(string folder,string active,string key){
+   if(CoreDeployment.SamePath(folder,active)||!CoreDeployment.SamePath(Path.GetDirectoryName(folder),Path.GetDirectoryName(active)))return false;
+   string digest=Path.GetFileName(folder);
+   if(!Regex.IsMatch(digest,@"\A[a-f0-9]{64}\z"))return false;
+   string proof=Path.Combine(folder,Receipt),image=Path.Combine(folder,Launcher);
+   LauncherMaintenance.NoReparse(proof);
+   if(!File.Exists(proof))return false;
+   LauncherMaintenance.NoReparse(image);
+   if(!File.Exists(image)||Directory.EnumerateFileSystemEntries(folder).Take(3).Count()!=2)return false;
+   byte[] raw,signature;
+   using(var stream=new FileStream(proof,FileMode.Open,FileAccess.Read,FileShare.Read))
+   using(var reader=new BinaryReader(stream)){
+    int length=reader.ReadInt32();long rest=stream.Length-4-length;
+    if(length<=0||length>1048576||rest<=0||rest>1024)return false;
+    raw=reader.ReadBytes(length);signature=reader.ReadBytes((int)rest);
+   }
+   string version;
+   var file=DistributionBootstrap.VerifyInventory(raw,signature,key,out version).Single(f=>f.path==Launcher);
+   if(!CoreReleaseProtocol.IsNewer(AppVersion.Current,version)||!string.Equals(file.sha256,digest,StringComparison.OrdinalIgnoreCase))return false;
+   // An old game can still be using the previous monitor across an update.
+   using(var stream=new FileStream(image,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+   using(var sha=System.Security.Cryptography.SHA256.Create()){
+    return stream.Length==file.length&&string.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""),digest,StringComparison.OrdinalIgnoreCase);
+   }
+  }
+  static void RetirePrevious(string cache,string active,string key){
+   try{
+    foreach(string folder in Directory.EnumerateDirectories(cache)){
+     try{
+      if(!Retirable(folder,active,key))continue;
+      // No recursive removal. A locked, unknown or changed file is left alone.
+      File.Delete(Path.Combine(folder,Launcher));
+      File.Delete(Path.Combine(folder,Receipt));
+      Directory.Delete(folder,false);
+     }catch(Exception error){Trace.TraceWarning("已保留无法确认或正在使用的旧监控缓存 ({0})。",error.GetType().Name);}
+    }
+   }catch(Exception error){Trace.TraceWarning("未能检查旧监控缓存 ({0})。",error.GetType().Name);}
   }
 #endif
   static Process Launch(string image,string root,string role,string first,string second){

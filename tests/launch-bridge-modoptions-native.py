@@ -71,8 +71,19 @@ def run(game_root, buddy_root):
         """)
         lua.globals().failOptionWrite = fail_write
         lua.globals().files["ModOptions.ini"] = content
-        fields = ["ORANGE1", "a" * 32, "2000000000", kind, "Sandbox", "fixture", "127.0.0.1", "1", "synthetic", "", "", "0"]
+        fields = ["ORANGE1", "a" * 32, "2000000000", kind, "Sandbox", "fixture", "127.0.0.1", "1", "", "", "", "0"]
         lua.globals().files["OrangeLauncherSession.request.txt"] = "\n".join(fields) + "\n"
+        lua.execute("""
+            function iter(values) return ipairs(values) end
+            GameFile={MOD_OPTIONS={
+                lines=function()
+                    local reader=getFileReader('ModOptions.ini',true);local rows={}
+                    while true do local line=reader:readLine();if not line then break end;rows[#rows+1]=line end
+                    reader:close();return rows
+                end,
+                writer=function() return getFileWriter('ModOptions.ini',true,false) end
+            }}
+        """)
         lua.execute(mod_options)
         if registration == "ready":
             lua.execute(buddy_options)
@@ -84,6 +95,8 @@ def run(game_root, buddy_root):
             lua.execute("PZAPI.ModOptions:load()")
         if include_bridge:
             lua.execute(bridge)
+            if kind == "server":
+                lua.execute("local s=OZLSessionLogin;OZLSessionLogin=nil;s.user='synthetic';s.userPassword='';s.serverPassword='';s.ready=true")
         lua.globals().emit("OnMainMenuEnter")
         lua.globals().MainScreen.instance.delay = 0
         if include_bridge:

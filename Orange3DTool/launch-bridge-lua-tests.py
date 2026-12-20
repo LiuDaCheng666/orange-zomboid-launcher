@@ -44,13 +44,15 @@ def fixture(age=0, kind="server", buddy="present"):
         end
     """)
     fields = ["ORANGE1", "a" * 32, str(2000000000 - age), kind, "Sandbox", "probe-save",
-              "127.0.0.1", "1", "probe-user", "synthetic-role", "synthetic-server", "0"]
+              "127.0.0.1", "1", "", "", "", "0"]
     lua.globals().files["OrangeLauncherSession.request.txt"] = "\n".join(fields) + "\n"
     if buddy == "absent":
         lua.execute("ZombieBuddy=nil")
     elif buddy == "incompatible":
         lua.execute("ZombieBuddy={setAutoFixModOrder=function() error('synthetic policy failure') end}")
     lua.execute(SCRIPT)
+    if kind=="server" and lua.globals().OZLSessionLogin:
+        lua.execute("local t=OZLSessionLogin;OZLSessionLogin=nil;t.user='probe-user';t.userPassword='synthetic-role';t.serverPassword='synthetic-server';t.ready=true")
     lua.globals().emit("OnMainMenuEnter")
     assert lua.globals().connectArgs is None, "must wait until the menu's initial delay ends"
     lua.globals().MainScreen.instance.delay = 0

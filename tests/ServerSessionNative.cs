@@ -54,6 +54,11 @@ namespace PZ3D {static class ServerSessionNative {
     string path=Path.Combine(scope,req);
     Check(File.Exists(path)&&!File.Exists(Path.Combine(lua,req)),"42.23 "+kind+" publishes exactly one private request in scoped storage");
     string[] fields=File.ReadAllLines(path);
+    Check(fields.Length==12&&fields[8]==""&&fields[9]==""&&fields[10]==""&&!File.ReadAllText(path).Contains("synthetic-"),"session request contains neither account nor password, including for non-server requests");
+    if(kind=="server"){
+     var start=LaunchProfiles.BuildStartInfo(f.Engine);
+     Check(start.RedirectStandardInput&&!start.UseShellExecute&&!start.Arguments.Contains("synthetic-")&&!start.Arguments.Contains("isolated "),"server starts with private input and no login arguments");
+    }
     Check(fields[3]==kind&&(kind!="save"||fields[5]=="中文存档"),"42.23 request retains the target");
     Check(!Json.Serialize(LaunchProfiles.State(f.Engine)).Contains("连接失败"),"previous run cannot mask new prepared status");
     MarkProcessStarted(f.Engine);
