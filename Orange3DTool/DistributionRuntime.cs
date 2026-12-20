@@ -25,9 +25,9 @@ namespace PZ3D {
   internal static string Target(string root,string name){if(!Owned.Contains(name))throw new InvalidDataException("Unknown distribution file.");string p=Path.GetFullPath(Path.Combine(root,name.Replace('/',Path.DirectorySeparatorChar)));LauncherMaintenance.NoReparse(p);return p;}
   internal static List<CoreFile> Read(string root,string key){
    byte[] raw,signature;
-   return Read(root,key,out raw,out signature);
+   return ReadWithInventory(root,key,out raw,out signature);
   }
-  internal static List<CoreFile> Read(string root,string key,out byte[] raw,out byte[] signature){
+  internal static List<CoreFile> ReadWithInventory(string root,string key,out byte[] raw,out byte[] signature){
    string rawPath=Path.Combine(root,"velopack-bootstrap.json"),sigPath=Path.Combine(root,"velopack-bootstrap.sig");LauncherMaintenance.NoReparse(rawPath);LauncherMaintenance.NoReparse(sigPath);
    raw=CoreDeployment.ReadBytes(rawPath,1048576);signature=CoreDeployment.ReadBytes(sigPath,1024);
    string version;var files=VerifyInventory(raw,signature,key,out version);

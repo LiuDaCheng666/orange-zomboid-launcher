@@ -44,7 +44,7 @@ namespace PZ3D {
    LauncherMaintenance.NoReparse(cache);
    using(var original=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read)){
     byte[] inventory,signature;
-    var file=DistributionBootstrap.Read(root,key,out inventory,out signature).Single(f=>f.path==Launcher);
+    var file=DistributionBootstrap.ReadWithInventory(root,key,out inventory,out signature).Single(f=>f.path==Launcher);
     string folder=Path.Combine(cache,file.sha256.ToLowerInvariant()),target=Path.Combine(folder,Launcher);
     // The session monitor, playtime monitor and update lease share one entry.
     // Serialize initial creation across windows and simultaneous launch roles.
