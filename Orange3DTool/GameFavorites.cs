@@ -137,7 +137,7 @@ namespace PZ3D {
     Verify(r.sourceFile,r.sourceStamp);
     var list=LauncherNativeState.Json.Deserialize<Dictionary<string,object>>(LauncherNativeState.Json.Serialize(profiles.List()));
     profiles.Upsert(new Dictionary<string,object>{{"id",""},{"stamp",list["stamp"]},{"name",r.name},{"host",r.host},{"port",r.port},{"queryPort",0},{"username",r.username},{"userPassword",secrets[0]},{"serverPassword",secrets[1]},{"useSteamRelay",r.relay},{"description",r.description}});
-    return new{message="已导入到启动器的独立服务器列表；未修改原版数据库。请核对角色账号后连接。"};
+    return new{message="已导入个人列表，原版收藏保持不变。请核对角色账号后连接。"};
    }
   }
  }

@@ -173,7 +173,11 @@ namespace PZ3D {
    case "steamConnection":case "steamSubscriptions":case "steamSearch":case "steamDetails":case "serverHall":return SteamLauncherServices.Execute(engine,action=="serverHall"?"hall":action.Substring(5).ToLowerInvariant(),p,Report,cancel.Token);
    case "steamDownload":Confirm(p);Check();return WithSteamLane(cancel.Token,()=>networkFetch(engine,"download",p,Report,cancel.Token,null));
    case "updatesGet":return ComponentEvidence.CheckUpdates(engine,cancel.Token);
-   case "profileRecover":return Message(LaunchProfiles.Recover(CurrentRuntimeEngine(),true));
+   case "profileRecover":{
+    var recovering=CurrentRuntimeEngine();
+    var recoveryResult=LaunchProfiles.Recover(recovering,true);
+    return new{message=recoveryResult,launch=LaunchProfiles.State(recovering)};
+   }
    case "savesList":return SaveProfiles.List(engine);
    case "modCatalog":if(Flag(p,"refresh"))SaveProfiles.InvalidateDisplay(SaveEditorEngine(p));return SaveProfiles.Catalog(SaveEditorEngine(p));
    case "modCover":return SaveProfiles.Cover(SaveEditorEngine(p),Text(p,"token"));
