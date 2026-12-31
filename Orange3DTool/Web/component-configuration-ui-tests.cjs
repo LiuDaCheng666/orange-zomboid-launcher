@@ -6,7 +6,7 @@ fs.mkdirSync(output,{recursive:true});
 const cases=[];const test=(name,run)=>cases.push({name,run});
 async function fixture(page,count=23){await page.evaluate(({count,theme})=>{
  const owner='live:'+'a'.repeat(32),other='live:'+'b'.repeat(32),canvas=document.createElement('canvas');canvas.width=canvas.height=96;const context=canvas.getContext('2d');context.fillStyle='#304957';context.fillRect(0,0,96,96);context.fillStyle='#f2ac55';context.fillRect(22,20,52,56);context.fillStyle='#94cdad';context.fillRect(32,30,32,36);context.fillStyle='#142b39';context.font='bold 22px sans-serif';context.fillText('3D',33,56);const pixel=canvas.toDataURL('image/png');
- const known=[['buddy','ZombieBuddy','3619862853','ZombieBuddy · Java 框架'],['viewpoint','Viewpoint','3809306528','Viewpoint · 第一／第三人称'],['models','PZVoxelStudioViewpoint','3810302175','6244 3D Models · 物件模型'],['chinese','LaoYuTranslationJava','3810637496','游戏内中文'],['weather','ViewpointTrueWeathers','3813908957','True Weathers'],['shelves','ProjectViewpointShelves','3815931973','KK 动态货架'],['trees','ProjectViewpointNearVegetation','3813172420','KK 动态季节树木']];
+ const known=[['buddy','ZombieBuddy','3619862853','ZombieBuddy · Java 框架'],['viewpoint','Viewpoint','3809306528','Viewpoint · 第一／第三人称'],['models','PZVoxelStudioViewpoint','3810302175','6244 3D Models · 物件模型'],['chinese','LaoYuTranslationJava','3810637496','游戏内中文'],['atmosphere','AtmosphericLight','3847720099','Atmospheric Light & Smoke'],['shelves','ProjectViewpointShelves','3815931973','KK 动态货架'],['trees','ProjectViewpointNearVegetation','3813172420','KK 动态季节树木']];
  const rows=Array.from({length:count},(_,i)=>({token:'source-'+i,modId:known[i]?.[1]||'JavaExtra'+i,name:known[i]?.[3]||'额外 Java '+i,workshopId:known[i]?.[2]||String(4000000000+i),installationComponent:i===0,sourceKind:'workshop',sourceLabel:'工坊 '+i,jarState:'ready',packageName:'example.mod'+i,enabled:false,canEnable:true,canDisable:false,canUninstall:false,limitations:[],requires:[]}));
  fx.configurationMods={launcher:['base'],[owner]:['base'],[other]:['base']};
  window.componentFixture={theme,owners:Object.fromEntries(['launcher',owner,other].map(id=>[id,structuredClone(rows)])),known,revision:1,calls:[],plans:{},hold:'',held:[],holdAction:false,heldActions:[],cancelAction:false,fail:''};
@@ -18,7 +18,7 @@ async function fixture(page,count=23){await page.evaluate(({count,theme})=>{
   sent.push(m);f.calls.push({id,action,payload});
   const perform=()=>{if(f.fail===action)return reply(null,'测试读取失败');let data;
    const update=(token,enabled,remove=false)=>{const row=rows.find(r=>r.token===token);if(!row)throw Error('Fixture source missing');row.enabled=enabled;if(enabled){row.installed=true;row.registered=true;}if(remove){row.installed=false;row.registered=false;}row.canEnable=!enabled;row.canDisable=enabled;row.canUninstall=!remove;f.revision++;};
-   if(action==='status')data={gamePath:'Fixture Game',configurationId:id,configurationName:fx.configurations.find(r=>r.id===id)?.name,validGame:true,running:false,theme:f.theme,configStamp:'components-'+f.revision,components:[...known.map(([key,modId,item,title])=>{const row=rows.find(r=>r.modId===modId),enabled=key==='buddy'?!!row?.enabled:(fx.configurationMods[id]||[]).includes(modId),support=key==='buddy'||key==='viewpoint',missing=enabled&&key!=='buddy'&&!rows[0].enabled?[{id:'ZombieBuddy',name:'Buddy'}]:[];return {id:key,title,description:'作者组件说明',item,version:({buddy:'2.3.4',viewpoint:'0.1.7',shelves:'0.4.9',weather:'3.21.4',models:'1.0',chinese:'1.23.0',trees:'0.3.17'})[key],downloaded:true,installed:support?!!row?.installed:undefined,usesWorkshop:!row?.manualSource,enabled,configured:enabled,registered:support&&(!!row?.registered||enabled),missingDependencies:missing,canEnable:!enabled,canDisable:enabled,canUninstall:support?!!row?.installed||!!row?.registered||enabled:true,installationComponent:key==='buddy',optional:!support};}),...rows.filter(r=>r.enabled&&!known.some(k=>k[1]===r.modId)).map(r=>({id:r.modId,title:r.name,installationComponent:r.installationComponent,configured:true,downloaded:true,optional:true,item:''}))],task:{active:false}};
+   if(action==='status')data={gamePath:'Fixture Game',configurationId:id,configurationName:fx.configurations.find(r=>r.id===id)?.name,validGame:true,running:false,theme:f.theme,configStamp:'components-'+f.revision,components:[...known.map(([key,modId,item,title])=>{const row=rows.find(r=>r.modId===modId),enabled=key==='buddy'?!!row?.enabled:(fx.configurationMods[id]||[]).includes(modId),support=key==='buddy'||key==='viewpoint',missing=enabled&&key!=='buddy'&&!rows[0].enabled?[{id:'ZombieBuddy',name:'Buddy'}]:[];return {id:key,title,description:'作者组件说明',item,version:({buddy:'2.3.4',viewpoint:'0.1.7',shelves:'0.4.9',atmosphere:'1.13.170',models:'1.0',chinese:'1.23.0',trees:'0.3.17'})[key],downloaded:true,installed:support?!!row?.installed:undefined,usesWorkshop:!row?.manualSource,enabled,configured:enabled,registered:support&&(!!row?.registered||enabled),missingDependencies:missing,canEnable:!enabled,canDisable:enabled,canUninstall:support?!!row?.installed||!!row?.registered||enabled:true,installationComponent:key==='buddy',optional:!support};}),...rows.filter(r=>r.enabled&&!known.some(k=>k[1]===r.modId)).map(r=>({id:r.modId,title:r.name,installationComponent:r.installationComponent,configured:true,downloaded:true,optional:true,item:''}))],task:{active:false}};
    else if(action==='javaComponentsList')data={owned:true,stamp:'inventory-'+f.revision,rows:structuredClone(rows),warnings:[]};
    else if(action==='javaComponentsRecovery')data={pending:false,supported:true};
    else if(action==='javaComponentsPreview'){const key='plan-'+f.revision;f.plans[key]={token:payload.token,operation:payload.operation};data={supported:true,previewStamp:key,message:'仅修改当前配置选择。',changes:[],warnings:[]};}
@@ -125,7 +125,7 @@ test('Workshop notices distinguish download, newly downloaded files and configur
  await page.evaluate(()=>{
   componentFixture.owners.launcher[0].enabled=true;
   componentFixture.owners.launcher[0].installed=true;
-  fx.configurationMods.launcher.push('ViewpointTrueWeathers','ProjectViewpointShelves');
+  fx.configurationMods.launcher.push('AtmosphericLight','ProjectViewpointShelves');
   fx.configurationMods.launcher.push('Viewpoint','PZVoxelStudioViewpoint');
   componentFixture.owners.launcher.find(row=>row.modId==='PZVoxelStudioViewpoint').manualSource=true;
   window.workshopNoticeFixture={revision:1,calls:0};
@@ -136,7 +136,7 @@ test('Workshop notices distinguish download, newly downloaded files and configur
    const fixture=workshopNoticeFixture;fixture.calls++;
    if(fixture.revision===4){queueMicrotask(()=>emitNative({id:m.id,ok:false,error:'测试工坊暂不可用'}));return;}
    const row=(item,local,remote,extra={})=>({item,local,remote,state:local===remote?'latest':local?'available':'missing',updatedUtc:'2026-11-24T07:52:00Z',...extra});
-   const data={items:[row('3619862853','2','2',{copyState:fixture.revision<3?'behind':'current'}),row('3809306528','2','2'),row('3810302175',fixture.revision===1?'1':'2','2'),row('3815931973',fixture.revision<3?'10':'11','11'),row('3813908957',fixture.revision===1?'11':'12',fixture.revision===1?'11':'12')]};
+   const data={items:[row('3619862853','2','2',{copyState:fixture.revision<3?'behind':'current'}),row('3809306528','2','2'),row('3810302175',fixture.revision===1?'1':'2','2'),row('3815931973',fixture.revision<3?'10':'11','11'),row('3847720099',fixture.revision===1?'11':'12',fixture.revision===1?'11':'12')]};
    const send=()=>emitNative({id:m.id,ok:true,data:m.action==='configurationRequest'?{configurationId:m.payload.id,data}:data});
    if(fixture.hold&&m.payload.id==='launcher')fixture.delayed=send;else queueMicrotask(send);
   };
@@ -146,15 +146,15 @@ test('Workshop notices distinguish download, newly downloaded files and configur
  const card=id=>page.locator(`[data-card="${id}"]`);
  await card('buddy').getByText('配置副本待应用',{exact:true}).waitFor();
  assert.match(await card('shelves').innerText(),/新版待下载/);
- assert.match(await card('weather').innerText(),/2026.*11.*24/);
- assert.doesNotMatch(await card('weather').innerText(),/Steam 已更新/,'the first observation is a baseline');
+ assert.match(await card('atmosphere').innerText(),/2026.*11.*24/);
+ assert.doesNotMatch(await card('atmosphere').innerText(),/Steam 已更新/,'the first observation is a baseline');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('orange.componentWorkshop.fixture game'))['3815931973']),'10','store the observed installed manifest while Steam downloads');
  await page.evaluate(()=>workshopNoticeFixture.revision++);
  await page.locator('[data-check-updates]').click();
- await card('weather').getByText('Steam 已更新',{exact:true}).waitFor();
+ await card('atmosphere').getByText('Steam 已更新',{exact:true}).waitFor();
  assert.equal(await card('models').locator('[data-component-update]').count(),0,'a local override must not promise a restart will load the Steam update');
  await page.locator('[data-check-updates]').click();
- await card('weather').getByText('Steam 已更新',{exact:true}).waitFor();
+ await card('atmosphere').getByText('Steam 已更新',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>componentFixture.calls.filter(x=>x.action==='componentsAction').length),0);
  const theme=process.env.OZL_TEST_THEME||'dark';
  assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('light')),theme==='light','capture matches requested theme');
@@ -202,14 +202,14 @@ test('author game range, local file version and Workshop release notes stay dist
   for(const card of state.status.components){const [value,minimum,maximum,range]=values[card.id]||['','','','unavailable'];card.fileVersion={value,minimum,maximum,range,field:card.id==='buddy'?'JAR':'modversion'};}
   const file=id=>state.status.components.find(c=>c.id===id).fileVersion;
   file('models').requires=['Viewpoint','ZombieBuddy'];
-  file('weather').requires=['Viewpoint'];
+  file('atmosphere').requires=['Viewpoint'];
   file('chinese').requires=['ZombieBuddy'];
   file('viewpoint').requires=['ZombieBuddy'];
   orange.render();
  });
  const card=id=>page.locator(`[data-card="${id}"]`);
  assert.match(await card('viewpoint').innerText(),/游戏 42\.23\.0[^\n]*超出作者范围[^\n]*42\.22/);
- for(const id of ['models','weather']){
+ for(const id of ['models','atmosphere']){
   assert.match(await card(id).innerText(),/前置 Viewpoint[^\n]*42\.22\.x/,'before opening details, name the prerequisite whose range excludes this game');
   assert.equal(await card(id).getByRole('button',{name:/启用/}).isEnabled(),true);
  }
@@ -218,7 +218,7 @@ test('author game range, local file version and Workshop release notes stay dist
  assert.match(await card('models').innerText(),/本地模组 1\.0/);
  assert.equal(await card('models').locator('[data-component-range] span').innerText(),'达到最低要求 42.22.2，作者未注明上限');
  assert.equal(await card('chinese').locator('[data-component-range] .status-warning').innerText(),'超出作者范围（最低 42.24）');
- assert.match(await card('weather').innerText(),/作者范围待读取/);
+ assert.match(await card('atmosphere').innerText(),/作者范围待读取/);
  assert.ok(await card('viewpoint').getByRole('button',{name:/启用 Viewpoint/}).isEnabled());
  await card('models').locator('summary').click();
  await card('models').getByRole('button',{name:/作者更新说明/}).click();
@@ -226,29 +226,46 @@ test('author game range, local file version and Workshop release notes stay dist
  assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base']);
  await page.evaluate(()=>{
   const files=Object.fromEntries(orange.state.status.components.map(c=>[c.id,c.fileVersion]));
-  files.weather.requires=['PZVoxelStudioViewpoint','Viewpoint'];
-  files.viewpoint.requires=['ViewpointTrueWeathers'];
+  files.atmosphere.requires=['PZVoxelStudioViewpoint','Viewpoint'];
+  files.viewpoint.requires=['AtmosphericLight'];
   orange.render();
  });
- assert.equal(await card('weather').locator('[data-prerequisite-warning]').count(),1,'show a shared indirect prerequisite only once, including a cycle');
+ assert.equal(await card('atmosphere').locator('[data-prerequisite-warning]').count(),1,'show a shared indirect prerequisite only once, including a cycle');
  await page.evaluate(()=>{
   orange.state.status.gameVersion.value='42.22.2';
   orange.state.status.components.find(c=>c.id==='viewpoint').fileVersion.range='within';
   orange.render();
  });
- assert.equal(await card('weather').locator('[data-prerequisite-warning]').count(),0,'clear the old warning when the selected game meets the declared range');
+ assert.equal(await card('atmosphere').locator('[data-prerequisite-warning]').count(),0,'clear the old warning when the selected game meets the declared range');
+});
+
+test('old shortcuts never surface or migrate when enabled in a saved profile',async page=>{
+ await page.evaluate(()=>{
+   fx.configurationMods.launcher.push('ViewpointTrueWeathers','FishingView','ViewpointForaging');
+   componentFixture.known.push(['weather','ViewpointTrueWeathers','3813908957','True Weathers'],['fishing','FishingView','3814560827','Fishing'],['foraging','ViewpointForaging','3814994364','Foraging'],['door','ViewpointDoor','3812151347','Door Fix'],['surface','ViewpointSurface','3814398576','Surface Fix']);
+ });
+ await route(page,'components');
+ await page.waitForSelector('[data-card="atmosphere"]');
+ assert.equal(await page.locator('[data-card="weather"],[data-card="foraging"],[data-card="fishing"],[data-card="door"],[data-card="surface"]').count(),0);
+ const card=page.locator('[data-card="atmosphere"]');
+ assert.match(await card.innerText(),/光影/);
+ assert.equal(await card.locator('[data-operation="install"]').count(),1);
+ await card.locator('details > summary').click();
+ assert.match(await card.innerText(),/Atmospheric Light & Smoke/);
+ assert.equal(await card.locator('[data-component-notes="3847720099"]').count(),1);
+ assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base','ViewpointTrueWeathers','FishingView','ViewpointForaging']);
 });
 
 test('quick page offers two base support cards and exactly five common 3D projects on one page',async page=>{
  await fixture(page,500);await route(page,'components');await page.waitForSelector('[data-quick-components]');
- assert.deepEqual(await page.locator('[data-quick-components] .component-card').evaluateAll(rows=>rows.map(row=>row.dataset.card)),['shelves','weather','models','chinese','trees']);
+ assert.deepEqual(await page.locator('[data-quick-components] .component-card').evaluateAll(rows=>rows.map(row=>row.dataset.card)),['shelves','atmosphere','models','chinese','trees']);
  assert.equal(await page.locator('[data-addon-select],[data-configuration-components-open],#profile-mod-catalog').count(),0);
  assert.deepEqual(await page.locator('[data-support-components] .component-card').evaluateAll(rows=>rows.map(row=>row.dataset.card)),['buddy','viewpoint'],'Buddy and Viewpoint retain their own interactive cards on this same page');assert.equal(await page.locator('[data-support-section] h2').innerText(),'基础支持');assert.equal(await page.locator('[data-quick-section] h2').innerText(),'常用 3D');
  for(const id of ['buddy','viewpoint'])assert.deepEqual(await page.locator(`[data-card="${id}"] .component-actions [data-operation]`).evaluateAll(rows=>rows.map(row=>row.dataset.operation)),['enable','uninstall']);
  assert.equal(await page.locator('#launch-configuration-select').count(),1);
  assert.equal(await page.locator('.heading h1').innerText(),'3D 快捷启用');assert.equal(await page.locator('[data-page="components"]').filter({hasText:'3D 快捷启用'}).count(),1);
  await page.evaluate(()=>{orange.state.status.components.forEach(card=>card.downloaded=false);orange.render();});assert.deepEqual(await page.locator('[data-quick-components] .badge').allTextContents(),['未启用','未启用','未启用','未启用','未启用'],'shortcut badges describe actual selection even when sources must be downloaded');
- for(const id of ['shelves','weather','models','chinese','trees']){const card=page.locator(`[data-card="${id}"]`);await card.scrollIntoViewIfNeeded();await page.waitForFunction(id=>{const image=document.querySelector(`[data-card="${id}"] .cover img`);return image?.complete&&image.naturalWidth===96;},id);assert.equal(await card.locator('button[data-operation="install"]').first().innerText(),'启用');}
+ for(const id of ['shelves','atmosphere','models','chinese','trees']){const card=page.locator(`[data-card="${id}"]`);await card.scrollIntoViewIfNeeded();await page.waitForFunction(id=>{const image=document.querySelector(`[data-card="${id}"] .cover img`);return image?.complete&&image.naturalWidth===96;},id);assert.equal(await card.locator('button[data-operation="install"]').first().innerText(),'启用');}
  await page.locator('main').evaluate(element=>element.scrollTop=0);await settled(page);await page.screenshot({path:path.join(output,'quick-five-projects.png'),fullPage:true});
 });
 
@@ -358,10 +375,10 @@ test('saving an existing named mod profile preserves a newly quick-enabled proje
 });
 
 test('a failed shortcut can be retried without changing another configuration',async page=>{
- await route(page,'components');await page.evaluate(()=>componentFixture.fail='componentsAction');await page.locator('[data-component="weather"][data-operation="install"]').first().click();await page.waitForFunction(()=>!orange.state.busy&&orange.state.notice.includes('测试读取失败'));
- assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base']);assert.equal(await page.locator('[data-component="weather"][data-operation="install"]').first().isEnabled(),true);
- await page.evaluate(()=>componentFixture.fail='');await page.locator('[data-component="weather"][data-operation="install"]').first().click();await page.waitForFunction(()=>!orange.state.busy&&fx.configurationMods.launcher.includes('ViewpointTrueWeathers'));
- await page.locator('#launch-configuration-select').selectOption('live:'+'b'.repeat(32));await page.waitForFunction(()=>orange.state.status?.configurationId==='live:'+'b'.repeat(32));assert.equal(await page.locator('[data-card="weather"] [data-operation="install"]').first().isEnabled(),true);assert.deepEqual(await page.evaluate(()=>fx.configurationMods['live:'+'b'.repeat(32)]),['base']);
+ await route(page,'components');await page.evaluate(()=>componentFixture.fail='componentsAction');await page.locator('[data-component="atmosphere"][data-operation="install"]').first().click();await page.waitForFunction(()=>!orange.state.busy&&orange.state.notice.includes('测试读取失败'));
+ assert.deepEqual(await page.evaluate(()=>fx.configurationMods.launcher),['base']);assert.equal(await page.locator('[data-component="atmosphere"][data-operation="install"]').first().isEnabled(),true);
+ await page.evaluate(()=>componentFixture.fail='');await page.locator('[data-component="atmosphere"][data-operation="install"]').first().click();await page.waitForFunction(()=>!orange.state.busy&&fx.configurationMods.launcher.includes('AtmosphericLight'));
+ await page.locator('#launch-configuration-select').selectOption('live:'+'b'.repeat(32));await page.waitForFunction(()=>orange.state.status?.configurationId==='live:'+'b'.repeat(32));assert.equal(await page.locator('[data-card="atmosphere"] [data-operation="install"]').first().isEnabled(),true);assert.deepEqual(await page.evaluate(()=>fx.configurationMods['live:'+'b'.repeat(32)]),['base']);
 });
 
 (async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});let failed=0;const results=[];try{for(const item of cases.filter(c=>!process.env.OZL_TEST_FILTER||c.name.includes(process.env.OZL_TEST_FILTER))){const {page,errors}=await setup(browser,process.env.OZL_TEST_THEME||"dark");try{await fixture(page);await item.run(page);assert.deepEqual(errors,[]);results.push({name:item.name,status:'PASS'});console.log('PASS '+item.name);}catch(error){failed++;results.push({name:item.name,status:'FAIL',error:error.stack});console.error('FAIL '+item.name+'\n'+error.stack);await page.screenshot({path:path.join(output,'failure-'+results.length+'.png')}).catch(()=>{});}finally{await page.close();}}}finally{await browser.close();}fs.writeFileSync(path.join(output,'ui-results.json'),JSON.stringify(results,null,2));console.log(`${results.length-failed}/${results.length} component configuration groups passed`);if(failed)process.exitCode=1;})().catch(error=>{console.error(error);process.exitCode=1;});

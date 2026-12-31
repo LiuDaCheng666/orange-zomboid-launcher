@@ -239,7 +239,7 @@ namespace PZ3D {
     string key=(string)json.Deserialize<Dictionary<string,object>>(json.Serialize(card))["id"];
     return ComponentEvidence.Decorate(engine,key,card);
    }).ToList();
-   foreach(var addon in ViewpointAddons.All){
+   foreach(var addon in ViewpointAddons.All.Where(a=>ViewpointAddons.Quick.Contains(a)||ViewpointAddons.Enabled(engine,a))){
     bool downloaded=false,preload=false;string warning=addon.Warning;
     try{var files=ViewpointAddons.Find(engine,addon);downloaded=true;preload=ViewpointAddons.Preload(files);}
     catch(Exception error){warning+=(warning==""?"":" ")+error.Message;}
@@ -256,7 +256,7 @@ namespace PZ3D {
    }
    return result.Cast<object>().ToArray();
   }
-  object Card(string id,string title,string description,string item,bool configured){return new{id=id,title=id=="models"?"6244 3D Models · 物件模型":title,description=description,item=item,downloaded=ValidComponent(id),configured=configured,optional=id!="base"&&id!="buddy"&&id!="viewpoint"&&id!="chinese"};}
+  object Card(string id,string title,string description,string item,bool configured){return new{id=id,title=id=="models"?"3D 模型扩展":title,description=description,item=item,downloaded=ValidComponent(id),configured=configured,optional=id!="base"&&id!="buddy"&&id!="viewpoint"&&id!="chinese"};}
   Dictionary<ulong,string> Download(Engine e,ulong[] ids,Action<int,string> progress,CancellationToken token,bool update){if(test)throw new Exception("测试模式禁止真实工坊下载。");if(!update)return WorkshopWorker.Fetch(e.Game,ids,progress,token,false);var plan=WorkshopUpdate.Check(e,ids,token);if(plan.Needed.Count>0){var downloaded=WorkshopWorker.Fetch(e.Game,plan.Needed.ToArray(),progress,token,true);foreach(var p in downloaded)plan.Paths[p.Key]=p.Value;}return plan.Paths;}
   Dictionary<ulong,string> Fetch(ulong[] ids,bool update){Check();var paths=WithSteamLane(cancel.Token,()=>fetch(engine,ids,(v,t)=>Report(v,t),cancel.Token,update));cancel.Token.ThrowIfCancellationRequested();if(paths==null||ids.Any(id=>!paths.ContainsKey(id)||!Directory.Exists(paths[id])))throw new Exception("下载结果缺少完整条目。");InstallWorkflow.Apply(engine,paths);LauncherMaintenance.NoReparse(data);Directory.CreateDirectory(data);string record=Path.Combine(data,"workshop-paths.json");LauncherMaintenance.NoReparse(record);LauncherNativeState.Locked(record,()=>{var all=File.Exists(record)?new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(File.ReadAllText(record)):new Dictionary<string,string>();foreach(var pair in paths)all[pair.Key.ToString()]=pair.Value;LauncherNativeState.Write(record,all);return true;});return paths;}
   string InstallBase(){Check();bool keepModels=Mod("PZVoxelStudioViewpoint");string result=InstallWorkflow.Enable(engine,keepModels,ids=>Fetch(ids,false));string live=Path.Combine(user,"viewpoint-live.properties");bool hasChoice=File.Exists(live)&&new PropertyDocument(File.ReadAllBytes(live)).Values.ContainsKey("graphics.pack");if(!hasChoice&&File.Exists(Path.Combine(engine.ShaderDir,ShaderSelection.EclipseFile)))result+="\r\n"+new ShaderSelection(user,Path.Combine(data,"backups")).DefaultOnce(Path.Combine(data,"shader-default-installed.txt"),Running());return result;}

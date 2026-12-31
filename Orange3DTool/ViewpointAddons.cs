@@ -34,7 +34,19 @@ namespace PZ3D {
   }
  }
  static class ViewpointAddons {
-  public static readonly ViewpointAddon[] All={new ViewpointAddon("shelves",3815931973,"ProjectViewpointShelves","KK 动态货架","按库存显示空、少量和满货架；兼容 6244 模型。"),new ViewpointAddon("surface",3814398576,"ViewpointSurface","Surface Fix · 表面修复","修复墙面、窗户和天花板贴图。"),new ViewpointAddon("door",3812151347,"ViewpointDoor","Door Fix · 门修复","修复门两侧光照、贴图与开关外观。"),new ViewpointAddon("roofs",3814178814,"ViewpointTileFix","Complete Roofs · 完整屋顶","补齐缺失屋顶、山墙与拐角。","多人仍为实验。移除前按作者说明关闭 Complete the roofs 并访问曾加载区域；可能有已保存的标记瓦片。"),new ViewpointAddon("foraging",3814994364,"ViewpointForaging","Viewpoint 搜寻与追踪","3D 搜寻标记、踪迹、搜索范围与拾取提示。","开启 3D 搜寻界面，显示标记与追踪信息。"),new ViewpointAddon("fishing",3814560827,"FishingView","Viewpoint 钓鱼","鱼线、浮漂、视线抛竿与水面鱼点。","包含水面效果，可与当前光影搭配调整。"),new ViewpointAddon("weather",3813908957,"ViewpointTrueWeathers","True Weathers · 天气与光照","仅视觉模块；不安装 Gameplay，不改服务器。","作者可能自动选用专用光影；请在模组选项保留其他光影。服务器共享积雪与玩法需服务端配合，不在本预设中。"),new ViewpointAddon("trees",3813172420,"ProjectViewpointNearVegetation","KK 动态季节树木","3D 树冠、风动、落叶与积雪；先用 Medium 密度。","树木密集时可降低密度，减少渲染开销。")};
+  // All keeps old IDs addressable for saved profiles, local management and snapshots.
+  public static readonly ViewpointAddon[] All={
+   new ViewpointAddon("shelves",3815931973,"ProjectViewpointShelves","KK 动态货架","按货架实际库存显示立体物品。"),
+   new ViewpointAddon("surface",3814398576,"ViewpointSurface","Surface Fix · 表面修复","修复墙面、窗户和天花板贴图。"),
+   new ViewpointAddon("door",3812151347,"ViewpointDoor","Door Fix · 门修复","修复门两侧光照、贴图与开关外观。"),
+   new ViewpointAddon("roofs",3814178814,"ViewpointTileFix","Complete Roofs · 完整屋顶","补齐缺失屋顶、山墙与拐角。","多人仍为实验。移除前按作者说明关闭 Complete the roofs 并访问曾加载区域；可能有已保存的标记瓦片。"),
+   new ViewpointAddon("foraging",3814994364,"ViewpointForaging","Viewpoint 搜寻与追踪","3D 搜寻标记、踪迹、搜索范围与拾取提示。","开启 3D 搜寻界面，显示标记与追踪信息。"),
+   new ViewpointAddon("fishing",3814560827,"FishingView","Viewpoint 钓鱼","鱼线、浮漂、视线抛竿与水面鱼点。","包含水面效果，可与当前光影搭配调整。"),
+   new ViewpointAddon("weather",3813908957,"ViewpointTrueWeathers","True Weathers · 天气与光照","仅视觉模块；不安装 Gameplay，不改服务器。","作者可能自动选用专用光影；请在模组选项保留其他光影。服务器共享积雪与玩法需服务端配合，不在本预设中。"),
+   new ViewpointAddon("trees",3813172420,"ProjectViewpointNearVegetation","KK 动态季节树木","3D 树冠、风动、落叶与积雪；先用 Medium 密度。","树木密集时可降低密度，减少渲染开销。"),
+   new ViewpointAddon("atmosphere",3847720099,"AtmosphericLight","大气光影与烟雾","增强灯光、雾气和烟雾。启用后需在游戏中选择光影包。","在游戏的图形设置中选择 Atmospheric Light & Smoke 光影包。首次编译光影需要一些时间。")
+  };
+  internal static readonly ViewpointAddon[] Quick={Get("shelves"),Get("atmosphere"),Get("trees")};
   public static ViewpointAddon Get(string key){var a=All.FirstOrDefault(x=>x.Key==key);if(a==null)throw new Exception("未知可选扩展。");return a;}
   public static Dictionary<string,string> Metadata(string path){return Metadata(path,null);}
   public static AddonFiles Find(Engine e,ViewpointAddon a){return Resolve(e,a,SaveProfiles.Current(e));}

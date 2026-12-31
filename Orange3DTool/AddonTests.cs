@@ -51,5 +51,14 @@ namespace PZ3D {static class AddonTests {
   }
   Console.WriteLine("PASS official Buddy ../libs and author-relative Java paths; outside/absolute/server confinement across discovery and selected sources");
  }
- public static int Main(){try{Run();Resolver();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
+ static void QuickCatalog(){
+  var light=ViewpointAddons.Get("atmosphere");
+  Check(light.Item==3847720099UL&&light.Id=="AtmosphericLight"&&WorkshopWorker.AllowItem(light.Item),"atmosphere identity");
+  Check(ViewpointAddons.Quick.Select(x=>x.Key).SequenceEqual(new[]{"shelves","atmosphere","trees"}),"active quick addons only");
+  string initial="mods\n{\n    mod = ViewpointTrueWeathers,\n    mod = Other,\n}\n";
+  string selected=ViewpointAddons.BuildDefault(initial,"atmosphere",true);
+  Check(selected.Contains("mod = AtmosphericLight,")&&selected.Contains("mod = ViewpointTrueWeathers,"),"keep legacy weather choice separate");
+  Check(ViewpointAddons.BuildDefault(selected,"atmosphere",false)==initial,"deselecting light keeps old selection intact");
+ }
+ public static int Main(){try{QuickCatalog();Run();Resolver();return 0;}catch(Exception e){Console.WriteLine(e);return 1;}}
 }}
