@@ -242,13 +242,15 @@ test('author game range, local file version and Workshop release notes stay dist
 test('old shortcuts never surface or migrate when enabled in a saved profile',async page=>{
  await page.evaluate(()=>{
    fx.configurationMods.launcher.push('ViewpointTrueWeathers','FishingView','ViewpointForaging');
-   componentFixture.known.push(['weather','ViewpointTrueWeathers','3813908957','True Weathers'],['fishing','FishingView','3814560827','Fishing'],['foraging','ViewpointForaging','3814994364','Foraging'],['door','ViewpointDoor','3812151347','Door Fix'],['surface','ViewpointSurface','3814398576','Surface Fix']);
+   componentFixture.known.push(['roofs','ViewpointTileFix','3814178814','Complete Roofs'],['weather','ViewpointTrueWeathers','3813908957','True Weathers'],['fishing','FishingView','3814560827','Fishing'],['foraging','ViewpointForaging','3814994364','Foraging'],['door','ViewpointDoor','3812151347','Door Fix'],['surface','ViewpointSurface','3814398576','Surface Fix']);
  });
  await route(page,'components');
  await page.waitForSelector('[data-card="atmosphere"]');
- assert.equal(await page.locator('[data-card="weather"],[data-card="foraging"],[data-card="fishing"],[data-card="door"],[data-card="surface"]').count(),0);
+ assert.equal(await page.locator('[data-card="roofs"],[data-card="weather"],[data-card="foraging"],[data-card="fishing"],[data-card="door"],[data-card="surface"]').count(),0);
  const card=page.locator('[data-card="atmosphere"]');
  assert.match(await card.innerText(),/光影/);
+ assert.doesNotMatch(await page.locator('[data-quick-section]').innerText(),/真实天气|True Weathers|Complete Roofs|Surface Fix|Door Fix|Viewpoint 搜寻|Viewpoint 钓鱼/);
+ assert.equal(await page.locator('[data-card="buddy"]').count(),1);
  assert.equal(await card.locator('[data-operation="install"]').count(),1);
  await card.locator('details > summary').click();
  assert.match(await card.innerText(),/Atmospheric Light & Smoke/);

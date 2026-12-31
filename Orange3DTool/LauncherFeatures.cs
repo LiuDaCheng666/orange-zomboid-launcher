@@ -56,13 +56,10 @@ namespace PZ3D {
    AddButton(maintenance,"清空工坊文件并重新下载",()=>{if(MessageBox.Show(this,"将删除本游戏工坊缓存中的模组文件，不备份，然后重新下载当前账号全部订阅。\n不删除其他游戏、存档、个人 mods，不取消订阅。可能需要大量流量和较长时间。\n必须在线登录 Steam，确定继续？","工坊全量重下载",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)==DialogResult.OK)Run(()=>LauncherMaintenance.RebuildWorkshop(GetEngine(),ReportDownload,downloadCancel.Token),"正在核对 Steam 订阅清单，尚未清除文件");});
    AddButton(maintenance,"打开游戏日志目录",()=>Links.Open(UserDir()));
    var infoPage=Page(tabs,"扩展适配说明");
-   AddText(infoPage,"下列扩展需要 Java 加载支持。多人游戏能否使用取决于服务器的模组清单。");
-   AddText(infoPage,"Smooth Frames：动画预加载、慢 Lua 和帧时间诊断，以及特定原版错误修复。联机使用需要服务器将此模组加入清单。");
-   AddButton(infoPage,"Smooth Frames 作者页面",()=>Links.Open("https://steamcommunity.com/sharedfiles/filedetails/?id=3816784011"));
+   AddText(infoPage,"多人游戏能否使用本地扩展取决于服务器的模组清单。");
    AddText(infoPage,"KK’s TREE：Viewpoint 近处树木视觉增强。需要 Buddy 和 Viewpoint，可在“3D 快捷启用”中管理。树林场景可能增加 GPU 开销，联机时请按服务器清单加载。");
    AddButton(infoPage,"KK’s TREE 作者页面",()=>Links.Open("https://steamcommunity.com/sharedfiles/filedetails/?id=3813172420"));
    var choices=buttons.Parent.Controls[0] as FlowLayoutPanel;
-   if(choices!=null){var smooth=new GoldCheckBox{Text="Smooth Frames（暂不支持纯客户端）",AutoSize=true,Enabled=false,Checked=false};var trees=new GoldCheckBox{Text="KK’s TREE（暂不支持纯客户端）",AutoSize=true,Enabled=false,Checked=false};choices.Controls.Add(smooth);choices.Controls.Add(trees);}
   }
   void LaunchFromLauncher(){
    var engine=GetEngine();bool running=Process.GetProcessesByName("ProjectZomboid64").Length>0||Process.GetProcessesByName("ProjectZomboid32").Length>0;

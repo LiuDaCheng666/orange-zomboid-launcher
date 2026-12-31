@@ -200,8 +200,8 @@ function componentUpdate(c){
 const coreComponentIds=['buddy','viewpoint','chinese'];
 const knownComponentIds=['buddy','viewpoint',...Object.keys(items)];
 const illustratedInstallerModIds=['ZombieBuddy','Viewpoint','PZVoxelStudioViewpoint','LaoYuTranslationJava'];
-const componentModIds={buddy:'ZombieBuddy',viewpoint:'Viewpoint',base:'Viewpoint',models:'PZVoxelStudioViewpoint',shoot:'ShootToThrillMultiplayer',chinese:'LaoYuTranslationJava',shelves:'ProjectViewpointShelves',atmosphere:'AtmosphericLight',surface:'ViewpointSurface',door:'ViewpointDoor',roofs:'ViewpointTileFix',foraging:'ViewpointForaging',fishing:'FishingView',weather:'ViewpointTrueWeathers',trees:'ProjectViewpointNearVegetation'};
-const knownComponentDetails={buddy:['ZombieBuddy · Java 框架','为 Java 组件提供加载支持，可单独安装和管理。'],viewpoint:['Viewpoint · 第一／第三人称','在第一人称与第三人称之间切换，需要 ZombieBuddy。'],models:['3D 模型扩展','让物件拥有立体模型，需要 Viewpoint 视角组件。'],shoot:['第一人称枪械瞄准','Shoot to Thrill 多人版，使用作者原生控制与个人校准。'],chinese:['游戏内中文 · 老余汉化','游戏界面、菜单与 Java 模组汉化。'],shelves:['KK 动态货架','按货架实际库存显示立体物品。'],atmosphere:['大气光影与烟雾','增强灯光、雾气和烟雾。启用后需在游戏中选择光影包。'],surface:['Surface Fix · 表面修复','修复墙面、窗户和天花板贴图。'],door:['Door Fix · 门修复','修复门两侧光照、贴图与开关外观。'],roofs:['Complete Roofs · 完整屋顶','补齐缺失屋顶、山墙与拐角，移除前请阅读作者说明。'],foraging:['Viewpoint 搜寻与追踪','3D 搜寻标记、踪迹和搜索范围。'],fishing:['Viewpoint 钓鱼','鱼线、浮漂、抛竿与水面效果。'],weather:['True Weathers · 天气与光照','可选视觉效果，按作者说明搭配光影。'],trees:['KK 动态季节树木','3D 树冠、风动、落叶与积雪。']};
+const componentModIds={buddy:'ZombieBuddy',viewpoint:'Viewpoint',base:'Viewpoint',models:'PZVoxelStudioViewpoint',shoot:'ShootToThrillMultiplayer',chinese:'LaoYuTranslationJava',shelves:'ProjectViewpointShelves',atmosphere:'AtmosphericLight',trees:'ProjectViewpointNearVegetation'};
+const knownComponentDetails={buddy:['ZombieBuddy · Java 框架','为 Java 组件提供加载支持，可单独安装和管理。'],viewpoint:['Viewpoint · 第一／第三人称','在第一人称与第三人称之间切换，需要 ZombieBuddy。'],models:['3D 模型扩展','让物件拥有立体模型，需要 Viewpoint 视角组件。'],shoot:['第一人称枪械瞄准','Shoot to Thrill 多人版，使用作者原生控制与个人校准。'],chinese:['游戏内中文 · 老余汉化','游戏界面、菜单与 Java 模组汉化。'],shelves:['KK 动态货架','按货架实际库存显示立体物品。'],atmosphere:['大气光影与烟雾','增强灯光、雾气和烟雾。启用后需在游戏中选择光影包。'],trees:['KK 动态季节树木','3D 树冠、风动、落叶与积雪。']};
 function independentCore(list){return list.some(c=>c.id==='buddy'||c.id==='viewpoint');}
 function componentCover(key,item,title){const id=componentModIds[key],local=id&&state.modCatalog?.mods?.find(row=>String(row.id||'').replace(/^\\+/,'')===id),cached=local?.coverToken&&coverCache.get(local.coverToken);if(local&&(local.cover||cached||local.coverToken&&!coverCache.has(local.coverToken)))return coverMarkup(local);const preview=state.updates?.items?.find(row=>String(row.item)===String(item)&&workshopImage(row.previewUrl));return workshopCover({id:item,title,previewUrl:preview?.previewUrl},true);}
 function observeWorkshopDownloads(items,game){
@@ -290,9 +290,7 @@ function componentCard(c){
  const sourceMissing=support&&enabled&&typeof c.installed==='boolean'&&((!c.installed&&c.downloaded===false)||!!c.warning),availability=sourceMissing?'<p class="component-dependencies status-negative" data-component-source-missing>当前配置的组件文件不可用。</p>':'';
  const file=c.fileVersion,version=file?.value||(file?'':c.version),local=version?(file?.field==='JAR'?'本地 JAR ':'本地模组 ')+version:file?.range==='unavailable'?'本地版本待读取':'本地版本未声明';
  const lighting=c.id==='atmosphere';
- const previousWeather=lighting&&state.status?.components?.some(row=>row.id==='weather'&&(row.enabled??row.configured));
  const lightingHelp=lighting?'<p class="small">打开游戏的“选项 → 图形 → 光影包”，选择 <strong>Atmospheric Light &amp; Smoke</strong>。首次编译光影需要一些时间。</p>':'';
- const weatherHint=previousWeather?'<p class="component-dependencies status-warning">当前配置已启用真实天气。切换光影前，可在“模组配置”中停用它。</p>':'';
  const prerequisites=componentPrerequisites(c);
  const metadata=componentGameRange(file)+prerequisites.warning+`<p class="component-update-meta small">${esc(local)} · ${update.latest?'<strong class="status-positive" data-component-latest>已是最新</strong>':`<span>${esc(update.workshop)}</span>`}${update.updated?' · 更新于 <time>'+esc(update.updated)+'</time>':''}</p>`;
  const fileSource=(file?.value&&file.field?`<p class="small">${file.field==='JAR'?'本地 JAR':'本地 mod.info · '+esc(file.field)} · ${esc(file.value)}</p>`:'')+prerequisites.details;
@@ -302,7 +300,7 @@ function componentCard(c){
  const notes=/^[1-9][0-9]{0,19}$/.test(String(c.item))?`<button data-component-notes="${esc(c.item)}">作者更新说明 ↗</button>`:'';
  const notice=update.label?`<p class="component-update-notice small" data-component-update><strong class="status-${update.tone}">${esc(update.label)}</strong>${update.hint?' <span>'+esc(update.hint)+'</span>':''}</p>`:'';
  const apply=update.action?`<button data-component="${esc(c.id)}" data-operation="update" ${pending||support&&(!canManage||state.status?.running)?'disabled':''}>${pending==='update'?'应用中…':esc(update.action)}</button>`:'';
- return `<article class="card component-card" data-card="${esc(c.id)}">${componentCover(c.id,c.item||items[c.id],c.title)}<div class="component-body"><div class="component-title"><h3>${esc(c.title)}</h3><span class="badge ${sourceMissing?'status-warning':enabled?'status-positive':'status-neutral'}">${sourceMissing?'已启用 · 文件缺失':enabled?'已启用':'未启用'}</span></div><p class="component-description">${esc(c.description)}</p>${metadata}${weatherHint}${notice}${availability}${dependency}<div class="actions component-actions">${toggle}${uninstall}${apply}</div><details><summary>来源与更新</summary>${lightingHelp}<p class="small">${availabilityText}</p>${c.warning?'<p class="notice small status-warning">'+esc(c.warning)+'</p>':''}${fileSource}${history}<p class="small">需要 Java 授权时，请核对文件后允许。</p><div class="actions">${notes}${button('原作者工坊 ↗','openOfficial',`data-item="${esc(c.item)}"`)}</div></details></div></article>`;
+ return `<article class="card component-card" data-card="${esc(c.id)}">${componentCover(c.id,c.item||items[c.id],c.title)}<div class="component-body"><div class="component-title"><h3>${esc(c.title)}</h3><span class="badge ${sourceMissing?'status-warning':enabled?'status-positive':'status-neutral'}">${sourceMissing?'已启用 · 文件缺失':enabled?'已启用':'未启用'}</span></div><p class="component-description">${esc(c.description)}</p>${metadata}${notice}${availability}${dependency}<div class="actions component-actions">${toggle}${uninstall}${apply}</div><details><summary>来源与更新</summary>${lightingHelp}<p class="small">${availabilityText}</p>${c.warning?'<p class="notice small status-warning">'+esc(c.warning)+'</p>':''}${fileSource}${history}<p class="small">需要 Java 授权时，请核对文件后允许。</p><div class="actions">${notes}${button('原作者工坊 ↗','openOfficial',`data-item="${esc(c.item)}"`)}</div></details></div></article>`;
 }
 function components(){
  queueMicrotask(()=>checkComponentUpdates());
@@ -373,7 +371,7 @@ if(b.dataset.component){
  const owner=componentUpdateOwner(),card=state.status?.components.find(c=>c.id===component);
  if(operation==='update'&&(!card||!componentUpdate(card).action))return;
  const name=component==='buddy'?'ZombieBuddy':'Viewpoint',payload={component,operation,confirmed:true};
- const roofWarning=component==='base'&&operation==='uninstall'?state.status?.components.find(c=>c.id==='roofs'&&c.configured)?.warning||'':'';
+ const roofWarning=component==='base'&&operation==='uninstall'?card?.removalWarning||'':'';
  if(support&&operation==='rollback'){
   const previous=card?.previousVersion;if(!previous?.stamp)return;
   const context=state.status?.configurationName||'当前配置';
@@ -384,9 +382,9 @@ if(b.dataset.component){
  }else if(support&&operation==='uninstall'){
   if(!await confirm('卸载 '+name+'？','将清理当前配置的安装内容、上一版和启用记录，并停用本项。\n保留工坊来源、其他配置、存档及其余模组选择。'+(card?.warning?'\n\n'+card.warning:'')))return;
  }else if(!support&&card?.warning&&!await confirm(operation==='uninstall'?'卸载前说明':'扩展兼容说明',card.warning))return;
- if(operation==='uninstall'&&component==='base'&&!await confirm('卸载基础视角组件？','基础视角、Buddy及依赖它的物件、枪械、汉化和扩展一并关闭；下载文件及个人配置保留。'+(roofWarning?'\n\n完整屋顶移除要求：'+roofWarning:'')))return;
+ if(operation==='uninstall'&&component==='base'&&!await confirm('卸载基础视角组件？','基础视角、Buddy及依赖它的物件、枪械、汉化和扩展一并关闭；下载文件及个人配置保留。'+(roofWarning?'\n\n'+roofWarning:'')))return;
  if(owner!==componentUpdateOwner())return;
- if(operation==='uninstall'&&(component==='roofs'&&card?.warning||component==='base'&&roofWarning))payload.roofRemovalAcknowledged=true;
+ if(roofWarning)payload.roofRemovalAcknowledged=true;
  state.componentOperation={component,operation,owner:modWorkspaceKey()};render();let result;
  try{
   result=await run('componentsAction',payload);
@@ -1098,13 +1096,13 @@ document.addEventListener('click',async e=>{
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-components-restore]');if(!b)return;
  const blocked=restoreBlocked();if(blocked){notify(blocked);disable();return;}
- const identity=JSON.stringify({game:state.status?.gamePath,stamp:state.status?.configStamp,components:state.status?.components}),roof=state.status?.components?.find(c=>c.id==='roofs'&&c.configured),roofText=roof?(roof.warning||'完整屋顶可能留下已保存标记，请先按作者说明清理存档中的屋顶标记。'):'';
+ const identity=JSON.stringify({game:state.status?.gamePath,stamp:state.status?.configStamp,components:state.status?.components}),removalWarning=state.status?.components?.find(c=>c.id==='base')?.removalWarning||'';
  state.restoreConfirming=true;disable();
- const agreed=await confirm('恢复全部组件？','将停用启动器管理的全部视角、Buddy、模型、射击、汉化和可选扩展，并撤销可识别的安装改动。\n保留已下载工坊文件、订阅、光影、个人设置和存档；不重置 Java 授权，不自动重新安装或下载。'+(roofText?'\n\n完整屋顶移除要求：'+roofText+'\n确认继续即表示已阅读并完成作者要求的清理。':''));
+ const agreed=await confirm('恢复全部组件？','将停用启动器管理的全部视角、Buddy、模型、射击、汉化和可选扩展，并撤销可识别的安装改动。\n保留已下载工坊文件、订阅、光影、个人设置和存档；不重置 Java 授权，不自动重新安装或下载。'+(removalWarning?'\n\n'+removalWarning+'\n确认继续即表示已阅读并完成作者要求的清理。':''));
  state.restoreConfirming=false;disable();if(!agreed)return;
  const conflict=restoreBlocked();if(conflict){notify(conflict);return;}
  if(identity!==JSON.stringify({game:state.status?.gamePath,stamp:state.status?.configStamp,components:state.status?.components})){notify('实际组件或游戏目录已变化，请重新核对后恢复。');return;}
- const payload={component:'all',operation:'uninstall',confirmed:true};if(roofText)payload.roofRemovalAcknowledged=true;
+ const payload={component:'all',operation:'uninstall',confirmed:true};if(removalWarning)payload.roofRemovalAcknowledged=true;
  const epoch=state.experienceEpoch||0,options={restoreResultOwner:true};const result=await run('componentsAction',payload,options);if(epoch!==(state.experienceEpoch||0))return;invalidateActual(actualGlobals);
  const message=result?.message||options.error||'原生宿主没有返回恢复结果，请查看日志。';state.restoreResult={message,failed:!result||result.status==='partial'||result.status==='failed'||message.includes('[失败]'),revision:(state.restoreRevision=(state.restoreRevision||0)+1)};render();
 });
