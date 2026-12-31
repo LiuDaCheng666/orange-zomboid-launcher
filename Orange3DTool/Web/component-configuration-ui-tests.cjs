@@ -321,6 +321,39 @@ test('support controls respect native capabilities and fit a narrow viewport',as
  await route(page,'components');await page.evaluate(()=>{for(const card of orange.state.status.components.filter(card=>['buddy','viewpoint'].includes(card.id))){card.canEnable=false;card.canDisable=false;card.canUninstall=false;}orange.render();});const before=await page.evaluate(()=>componentFixture.calls.filter(row=>row.action==='componentsAction').length);assert.equal(await page.locator('[data-support-components] [data-operation="enable"]').first().isDisabled(),true);await page.locator('[data-support-components] [data-operation="enable"]').first().dispatchEvent('click');assert.equal(await page.evaluate(()=>componentFixture.calls.filter(row=>row.action==='componentsAction').length),before);await page.setViewportSize({width:733,height:900});await settled(page);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);for(const button of await page.locator('[data-support-components] .component-actions button').all()){const box=await button.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=733,'support action remains inside the narrow viewport');}await page.screenshot({path:path.join(output,'base-support-narrow.png')});
 });
 
+test('component operations and source details fit without overlapping the following extension',async page=>{
+ await route(page,'components');
+ const card=page.locator('[data-card="atmosphere"]');
+ await card.waitFor();
+ for(const [width,height] of [[1366,768],[1180,780],[980,656],[733,507],[545,400],[420,620]]){
+  await page.setViewportSize({width,height});
+  const expand=card.locator('.component-disclosure>summary');
+  await expand.click();
+  await card.locator('.component-source').waitFor();
+  const result=await card.evaluate(el=>{
+   const box=el.getBoundingClientRect(), next=el.nextElementSibling.getBoundingClientRect();
+   const summary=el.querySelector('summary').getBoundingClientRect();
+   const buttons=[...el.querySelectorAll('.component-actions button')].filter(node=>node.checkVisibility());
+   const within=node=>{
+    const r=node.getBoundingClientRect();
+    return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1;
+   };
+   return {
+    inside:[...buttons,el.querySelector('summary'),el.querySelector('.component-source')].every(within),
+    separate:buttons.length>0&&buttons.every(node=>{
+     const r=node.getBoundingClientRect();
+     return r.right<=summary.left||r.left>=summary.right||r.bottom<=summary.top||r.top>=summary.bottom;
+    }),
+    nextRow:box.bottom<=next.top+1,
+    overflow:el.scrollWidth-el.clientWidth
+   };
+  });
+  assert.ok(result.inside&&result.separate&&result.nextRow&&result.overflow<=1,width+'px '+JSON.stringify(result));
+  await expand.press('Enter');
+  await card.locator('.component-source').waitFor({state:'hidden'});
+ }
+});
+
 test('compact support covers keep the complete failure label inside the cover',async page=>{
  await route(page,'components');await page.waitForFunction(()=>!!orange.state.modCatalog);await page.evaluate(()=>{const previous=chrome.webview.postMessage;chrome.webview.postMessage=message=>{const scoped=message.action==='configurationRequest',action=scoped?message.payload.action:message.action,payload=scoped?message.payload.payload:message.payload;if(action==='modCover'){queueMicrotask(()=>emitNative({id:message.id,ok:true,data:scoped?{configurationId:message.payload.id,data:{token:payload.token,cover:null}}:{token:payload.token,cover:null}}));return;}previous(message);};const row=orange.state.modCatalog.mods.find(row=>row.id==='ZombieBuddy');row.cover='';row.coverToken='support-missing-cover';orange.render();});const label=page.locator('[data-card="buddy"] .cover-missing small');await label.waitFor();assert.equal(await label.innerText(),'本地封面不可用');assert.equal(await page.locator('[data-card="buddy"] .cover-missing').getAttribute('aria-label'),'本地封面不可用');const fits=await label.evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);const text=range.getBoundingClientRect(),cover=node.closest('.cover').getBoundingClientRect();return text.left>=cover.left&&text.right<=cover.right&&text.top>=cover.top&&text.bottom<=cover.bottom;});assert.equal(fits,true,'the real fallback text must wrap within the compact cover rather than being cropped at both edges');await settled(page);await page.screenshot({path:path.join(output,'support-cover-failure-readable.png')});
 });

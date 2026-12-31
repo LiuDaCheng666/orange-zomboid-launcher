@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {setup, chromium} = require('./experience-ui-tests.cjs');
 const server = '橙子撤离区 | 搜打撤测试服';
 const longName = '多人联机「北部安全区」 · ' + 'Riverside 中文长名称 & "整合包" '.repeat(6).trim();
-const sizes = [[1180,780],[900,620],[960,648],[1031,680],[1051,690],[1101,690],[1280,720],[1440,900],[899,640],[733,507],[581,600],[580,600],[520,700],[420,620]];
+const sizes = [[1180,780],[912,512],[1366,768],[900,620],[960,648],[1031,680],[1051,690],[1101,690],[1280,720],[1440,900],[899,640],[733,507],[630,416],[581,400],[545,400],[524,347],[581,600],[580,600],[520,700],[420,620]];
 
 async function measure(page) {
   return page.evaluate(() => {
@@ -35,7 +35,8 @@ function check(m, kind, selected) {
   const near = (x,y) => assert.ok(Math.abs(x-y)<1, kind+' '+m.viewport+'px: '+x+' != '+y);
   const {button,toggle,group,card,id} = m;
   near(button.top,toggle.top); near(button.bottom,toggle.bottom); near(button.right,toggle.left);
-  near(group.left,button.left); near(group.right,toggle.right); near(button.height,42);
+  near(group.left,button.left); near(group.right,toggle.right); const split=m.viewport>=900&&m.bottom>=480;
+  near(button.height,split?52:42);
   assert.ok(toggle.width>=40 && button.width>100 && button.left>=card.left-1 && toggle.right<=card.right+1);
   assert.ok(m.excess<=1 && m.horizontal<=1 && m.area.overflow<=1, 'unexpected page overflow');
   if (selected) {
@@ -55,7 +56,10 @@ function check(m, kind, selected) {
     near(m.kind.top,id.top); near(m.kind.bottom,id.bottom);
     assert.ok(m.kind.right<id.left && id.bottom<group.top);
   }
-  if (!id && m.viewport>580) near(m.kind.bottom,group.bottom);
+  if (!id && split) {
+    assert.ok(m.kind.bottom<=group.top,'target and separate launch row must not overlap');
+    near(m.kind.left,group.left); near(m.kind.right,group.right);
+  } else if (!id && m.viewport>580) near(m.kind.bottom,group.bottom);
   if (m.viewport<=580) near(m.kind.left,group.left);
   if (m.expanded) {
     assert.ok(m.panel.left>=0 && m.panel.right<=m.viewport+1);
@@ -80,6 +84,15 @@ async function run(browser, theme='dark', capture=async()=>{}, widths=sizes) {
       if(value)await page.selectOption('#launch-target-id',value);
       for(const [width,height] of widths) {
         await page.setViewportSize({width,height});
+        if (kind==='server' && value==='s1') {
+          const firstScreen=await page.evaluate(async()=>{
+            document.querySelector('main').scrollTo({top:0,behavior:'instant'});
+            await new Promise(resolve=>requestAnimationFrame(resolve));
+            const button=document.querySelector('#launch').getBoundingClientRect();
+            return button.top>=document.querySelector('header').getBoundingClientRect().bottom && button.bottom<=innerHeight;
+          });
+          assert.ok(firstScreen,'the selected server can be launched without scrolling at '+width+'x'+height);
+        }
         await page.locator('.play-launch').evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
         const m=await measure(page);
         records.push(m);await capture(page,kind,value,m);

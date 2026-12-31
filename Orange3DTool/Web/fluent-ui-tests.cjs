@@ -6,8 +6,9 @@ test('Fluent navigation leaves room for the cover and launch strip',async browse
   const {page,errors}=await setup(browser,{theme});
   const boxes=await page.evaluate(()=>{const box=s=>document.querySelector(s).getBoundingClientRect().toJSON();return {nav:box('nav'),main:box('main'),cover:box('[data-home-cover]'),launch:box('.play-launch')};});
   assert.ok(boxes.nav.right<=boxes.main.left+1,'navigation must not overlap the work area');
-  assert.ok(boxes.cover.width>=boxes.main.width*.9,'artwork occupies the main work area');
-  assert.ok(boxes.launch.top>=boxes.cover.bottom-1,'launch strip remains below artwork');
+  assert.ok(boxes.cover.width>=boxes.main.width*.48&&boxes.launch.width>=400,'desktop leaves usable space for both scene and actions');
+  assert.ok(Math.abs(boxes.cover.right-boxes.launch.left)<1,'launch controls immediately follow the scene horizontally');
+  assert.ok(Math.abs(boxes.cover.top-boxes.launch.top)<1&&Math.abs(boxes.cover.bottom-boxes.launch.bottom)<1,'scene and launch panel share a baseline');
   assert.deepEqual(errors,[]);await page.close();
  }
 });
@@ -45,10 +46,15 @@ test('Management catalog exposes six readable rows without page scrolling',async
 test('Core cards bound author art and collapsed management height',async browser=>{
  const {page}=await setup(browser);await route(page,'components');
  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished)));const cards=await page.locator('[data-support-components]>.component-card,[data-card="chinese"]').evaluateAll(es=>es.map(e=>({kind:e.closest('[data-support-components]')?'support':'extension',height:e.getBoundingClientRect().height,cover:e.querySelector('.cover').getBoundingClientRect().height,fit:e.querySelector('img')?getComputedStyle(e.querySelector('img')).objectFit:'contain'})));
- assert.equal(cards.length,3);for(const c of cards){assert.ok(c.height<=(c.kind==='support'?250:440),JSON.stringify(c));assert.equal(c.cover,c.kind==='support'?64:120,JSON.stringify(c));assert.equal(c.fit,'contain');}await page.close();
+ assert.equal(cards.length,3);for(const c of cards){assert.ok(c.height<=(c.kind==='support'?250:440),JSON.stringify(c));assert.equal(c.cover,c.kind==='support'?64:56,JSON.stringify(c));assert.equal(c.fit,'contain');}await page.close();
 });
 test('Core component primary operations align across independent cards',async browser=>{
- const {page}=await setup(browser);await route(page,'components');const positions=await page.locator('[data-support-components] .component-actions').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().top));assert.ok(Math.max(...positions)-Math.min(...positions)<=1,JSON.stringify(positions));await page.close();
+ const {page}=await setup(browser);await route(page,'components');const positions=await page.locator('[data-support-components] .component-actions').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().toJSON()));
+ assert.equal(positions.length,2);
+ const [a,b]=positions;
+ if(page.viewportSize().width>=1130)assert.ok(Math.abs(a.left-b.left)<1&&a.bottom<=b.top,'stacked support actions share a leading edge');
+ else assert.ok(Math.abs(a.top-b.top)<1&&a.right<=b.left,'paired support actions share a row');
+ await page.close();
 });
 test('Short viewport confirmation keeps long path data and return reachable',async browser=>{
  const {page}=await setup(browser);await page.setViewportSize({width:733,height:507});

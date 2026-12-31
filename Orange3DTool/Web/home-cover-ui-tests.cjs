@@ -44,9 +44,16 @@ async function homePage(browser,theme){
       assert.equal(path.basename(new URL(image.url).pathname),'home.png');
       assert.ok(image.width>0&&image.height>0,'local artwork must decode successfully');
       const bounds=await cover.boundingBox();
-      const expectedHeight=size.height<=600?340:size.width<=899?440:Math.min(490,Math.max(340,size.height*.48));assert.ok(Math.abs(bounds.height-expectedHeight)<=1,`responsive hero height: ${bounds.height}, expected ${expectedHeight}`);
       const launchBounds=await page.locator('.play-launch').boundingBox();
-      assert.ok(Math.abs(bounds.width-launchBounds.width)<=2&&Math.abs(bounds.x-launchBounds.x)<=2,'fullwidth hero aligns with the launch panel');assert.ok(bounds.y+bounds.height<=launchBounds.y+2,'hero precedes launch controls without overlap');
+      if(size.width>=900){
+       assert.ok(Math.abs(bounds.height-launchBounds.height)<=1&&Math.abs(bounds.y-launchBounds.y)<=1,'photo and controls share the full available height');
+       assert.ok(bounds.height>=size.height*.62&&bounds.width>launchBounds.width,'desktop scene stays prominent');
+       assert.ok(Math.abs(bounds.x+bounds.width-launchBounds.x)<=1,'photo and launch controls join without overlapping');
+      }else{
+       assert.ok(Math.abs(bounds.height-size.height*.31)<=1,'compact scene adapts to window height');
+       assert.ok(Math.abs(bounds.width-launchBounds.width)<=2&&Math.abs(bounds.x-launchBounds.x)<=2,'compact scene aligns with launch controls');
+       assert.ok(bounds.y+bounds.height<=launchBounds.y+2,'compact photo precedes launch controls without overlap');
+      }
       assert.equal(await page.getByRole('button',{name:'启动到主菜单',exact:true}).count(),1,'homepage keeps a single launch button');
       assert.equal(await page.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth),true,'main must have no horizontal overflow');
       await page.locator('#launch-configuration-select').scrollIntoViewIfNeeded();

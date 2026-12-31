@@ -18,11 +18,20 @@ test('side navigation and fullwidth photo retain one reachable launch in both th
    const nav=await page.locator('nav[aria-label="主导航"]').boundingBox();assert.ok(nav,'grouped primary navigation remains reachable');
    assert.equal(await page.locator('nav[aria-label="主导航"]>button').count(),10);
    const launch=await page.locator('.play-launch').boundingBox(),cover=await page.locator('[data-home-cover]').boundingBox(),overlay=await page.locator('[data-home-actual]').boundingBox();
-   assert.ok(Math.abs(cover.x-launch.x)<=2&&Math.abs(cover.width-launch.width)<=2,'fullwidth photo aligns with launch');
-   const expectedHeight=size.height<=600?340:size.width<=899?440:Math.min(490,Math.max(340,size.height*.48));assert.ok(Math.abs(cover.height-expectedHeight)<=1,`responsive photo height ${cover.height}`);
+   if(size.width>=900){
+    assert.ok(Math.abs(cover.x+cover.width-launch.x)<=1,'desktop photo joins launch area horizontally');
+    assert.ok(Math.abs(cover.y-launch.y)<=1&&Math.abs(cover.height-launch.height)<=1,'desktop photo matches launch area height');
+    assert.ok(launch.width>=400&&cover.height>=size.height*.62,'desktop keeps controls and artwork at readable sizes');
+   }else{
+    assert.ok(Math.abs(cover.x-launch.x)<=2&&Math.abs(cover.width-launch.width)<=2&&cover.y+cover.height<=launch.y,'compact photo aligns above launch');
+    assert.ok(Math.abs(cover.height-size.height*.31)<=1,'compact photo height');
+   }
    assert.ok(overlay.x>=cover.x&&overlay.y>=cover.y&&overlay.x+overlay.width<=cover.x+cover.width+1&&overlay.y+overlay.height<=cover.y+cover.height+1,'actual state remains contained within photo');
    const title=await page.locator('#home-cover-title').boundingBox();assert.ok(title.y+title.height<=overlay.y||title.x+title.width<=overlay.x,'title never collides with actual state');
-   assert.equal(await page.locator('#launch').count(),1);await page.locator('#launch').scrollIntoViewIfNeeded();assert.equal(await page.locator('#launch').evaluate(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}),true,'launch remains reachable');
+   assert.equal(await page.locator('#launch').count(),1);
+   const firstLaunch=await page.locator('#launch').boundingBox();
+   assert.ok(firstLaunch.y>=launch.y&&firstLaunch.x>=launch.x&&firstLaunch.x+firstLaunch.width<=launch.x+launch.width+1&&firstLaunch.y+firstLaunch.height<=size.height,'primary launch fits inside the visible launch area before scrolling');
+   await page.locator('#launch').scrollIntoViewIfNeeded();assert.equal(await page.locator('#launch').evaluate(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}),true,'launch remains reachable');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth),true);
    fs.mkdirSync(shots,{recursive:true});await page.screenshot({path:path.join(shots,`${theme}-home-${size.width}.png`)});
   }assert.deepEqual(errors,[]);await page.close();

@@ -101,6 +101,21 @@ for(const [cause,change] of Object.entries(sceneSuspensions))for(const resumed o
  }finally{await p.close();}
 });
 test('real gallery screenshots keep readable controls and stable actual overlay in both themes at required sizes',async b=>{
- for(const theme of ['dark','light']){const{page:p,errors}=await fixture(b,{theme});try{for(const size of [{width:733,height:507},{width:1366,height:768},{width:1920,height:1080}]){await p.setViewportSize(size);await p.locator('main').evaluate(e=>e.scrollTop=0);await p.locator('[data-scene-next]').click();await p.waitForFunction(()=>document.querySelector('[data-home-cover]').dataset.sceneId!=='original');await p.screenshot({path:path.join(stage,`${theme}-${size.width}.png`)});const cover=await p.locator('[data-home-cover]').boundingBox(),controls=await p.locator('[data-scene-controls]').boundingBox(),actual=await p.locator('[data-home-actual]').boundingBox();assert.ok(controls.y+controls.height<=actual.y,'controls remain above actual summary');assert.ok(controls.x>=cover.x&&controls.x+controls.width<=cover.x+cover.width+1);assert.equal(await p.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth),true);}assert.deepEqual(errors,[]);}finally{await p.close();}}
+ for(const theme of ['dark','light']){const{page:p,errors}=await fixture(b,{theme});try{for(const size of [{width:524,height:600},{width:630,height:416},{width:733,height:507},{width:1366,height:768},{width:1920,height:1080}]){await p.setViewportSize(size);await p.locator('main').evaluate(e=>e.scrollTop=0);
+  const sequence=['original','crossroads','riverside','safehouse'];
+  const current=sequence.indexOf(await id(p));
+  assert.notEqual(current,-1);
+  await p.locator('[data-scene-next]').click();
+  await p.waitForFunction(expected=>document.querySelector('[data-home-cover]').dataset.sceneId===expected,sequence[(current+1)%sequence.length]);
+  await p.screenshot({path:path.join(stage,`${theme}-${size.width}.png`)});const cover=await p.locator('[data-home-cover]').boundingBox(),controls=await p.locator('[data-scene-controls]').boundingBox(),actual=await p.locator('[data-home-actual]').boundingBox();
+  const title=await p.locator('#home-cover-title').boundingBox();
+  for(const box of [controls,actual,title]){
+   assert.ok(box.x>=cover.x-1&&box.x+box.width<=cover.x+cover.width+1,'cover content stays within its horizontal edges');
+   assert.ok(box.y>=cover.y-1&&box.y+box.height<=cover.y+cover.height+1,'cover content stays within its vertical edges');
+  }
+  assert.ok(controls.y+controls.height<=title.y,'controls must clear the title');
+  if(size.width<=580||size.width>=900)assert.ok(title.y+title.height<=actual.y,'stacked summary must clear the title and controls');
+  else assert.ok(Math.max(controls.x+controls.width,title.x+title.width)<=actual.x,'side summary must clear the title and controls');
+  assert.equal(await p.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth),true);}assert.deepEqual(errors,[]);}finally{await p.close();}}
 });
 (async()=>{const browser=await chromium.launch({channel:process.env.ORANGE_BROWSER_CHANNEL||'msedge',headless:true});let failed=0;try{for(const t of tests){try{await t.run(browser);console.log('PASS '+t.name);}catch(e){failed++;console.error('FAIL '+t.name+'\n'+e.stack);}}}finally{await browser.close();}console.log(`${tests.length-failed}/${tests.length} carousel groups passed`);if(failed)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1;});
