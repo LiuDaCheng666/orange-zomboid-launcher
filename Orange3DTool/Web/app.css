@@ -1415,6 +1415,8 @@ main:has(#page[data-route=servers])>.workspace-context{display:none}
 .server-detail-introduction,.server-detail-public{padding:20px 0;border-top:1px solid var(--line)}
 .server-detail-introduction h2,.server-detail-public h2{font-size:19px;margin:0 0 12px}
 .server-detail-introduction .full-text,.server-detail-public .server-description{font-size:14px;line-height:1.9;overflow-wrap:anywhere}
+/* The game sends RGB text for a dark reading surface, including pure white. */
+:root.light .server-detail-public .server-description:has([data-rich-color]:not([data-rich-color=""])){background:#151b23;color:#f7f8fa;padding:12px 16px;border-radius:6px}
 .favorite-server-card .server-live-metrics{margin:12px 0}
 .server-carousel{margin:16px 0 12px;border-radius:10px;outline-offset:4px}
 .server-carousel-stage{position:relative;height:300px;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
