@@ -9,6 +9,18 @@ public final class LiveEnvironmentAgent {
   LiveEnvironmentManifest accepted=LiveEnvironmentManifest.read(Paths.get(System.getProperty("ozl.live.manifest")),System.getProperty("ozl.live.sha256"),Paths.get(System.getProperty("user.dir")));LiveTargetContract.verifyJar(accepted.game);
   for(Class<?> loaded:instrumentation.getAllLoadedClasses())if(LiveTargetContract.target(loaded.getName().replace('.','/'))||loaded.getName().equals(LOADER))throw new IllegalStateException("required live agent must run first");environment=accepted;ActiveSelectionHooks.configure(accepted.game,accepted.user,accepted.choices,accepted.override,(ids,ordinary)->accepted.normalize(ids,ordinary),ids->accepted.mergeClient(ids));
   instrumentation.addTransformer(new ClassFileTransformer(){@Override public byte[] transform(ClassLoader loader,String name,Class<?> previous,ProtectionDomain domain,byte[] bytes){if(LiveTargetContract.target(name)||LOADER.replace('.','/').equals(name))try{guard(loader,domain,LOADER.replace('.','/').equals(name));if(LiveTargetContract.target(name))LiveTargetContract.verify(name,bytes);else BuddyContract.verify(bytes);}catch(Throwable failure){stop("unsupported runtime contract",failure);}return null;}});
+  instrumentation.addTransformer(new ClassFileTransformer(){
+   @Override public byte[] transform(ClassLoader loader,String name,Class<?> previous,ProtectionDomain domain,byte[] bytes){
+    if(!PlayerDataTimeout.TARGET.equals(name))return null;
+    try{
+     guard(loader,domain,false);
+     byte[] changed=PlayerDataTimeout.patch(bytes);
+     if(changed!=null){System.out.println("[OZL-LIVE] CreatePlayer data timeout: 90000 ms");return changed;}
+    }catch(Exception|LinkageError unsupported){/* An optional timeout adjustment must not block launch. */}
+    System.err.println("[OZL-LIVE] Unrecognized CreatePlayer wait; keeping game default");
+    return null;
+   }
+  });
   if(accepted.serverInput!=null){
    try{pendingLogin=ServerLogin.read(System.in,accepted.serverInput);}
    catch(java.io.IOException invalid){System.err.println("[OZL-LIVE] login input unavailable; use the game menu");}
